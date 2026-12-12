@@ -1,0 +1,133 @@
+#include "window.h"
+#include "view.h"
+#include <QtTest>
+#include <QtWidgets>
+#include <QSurfaceFormat>
+#include <stdexcept>
+
+namespace {
+void check(bool success, const char *msg) {
+    if (!success)
+        throw std::runtime_error(msg);
+}
+} // namespace
+int main(int argc, char **argv) {
+    QSurfaceFormat format;
+    format.setVersion(3, 3);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    format.setDepthBufferSize(24);
+    QSurfaceFormat::setDefaultFormat(format);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication app(argc, argv);
+    QApplication::setStyle("Fusion");
+    if (argc < 3)
+        return 2;
+    QTemporaryDir dir;
+    QString model = dir.filePath(QFileInfo(argv[1]).fileName());
+    try {
+        check(QFile::copy(argv[1], model), "Could not copy sample");
+        Window w;
+        w.show();
+        check(QTest::qWaitForWindowExposed(&w), "Window not exposed");
+        bool acceptedImport = false;
+        QString unexpected;
+        QTimer modal;
+        QObject::connect(&modal, &QTimer::timeout, &w, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog || qobject_cast<QProgressDialog *>(dialog))
+                return;
+            if (dialog->windowTitle() == "Add Animations") {
+                auto *table = dialog->findChild<QTableWidget *>();
+                if (table && table->rowCount()) {
+                    table->item(0, 0)->setText("Viewer Walk");
+                    acceptedImport = true;
+                    dialog->accept();
+                }
+            } else if (dialog->windowTitle() == "Export Character") {
+                if (auto *file = qobject_cast<QFileDialog *>(dialog)) {
+                    file->selectFile(dir.filePath("selected.glb"));
+                    QMetaObject::invokeMethod(file, "accept");
+                } else {
+                    for (auto *combo : dialog->findChildren<QComboBox *>())
+                        if (combo->itemText(0).startsWith("All clips"))
+                            combo->setCurrentIndex(1);
+                    dialog->accept();
+                }
+            } else if (auto *input = qobject_cast<QInputDialog *>(dialog)) {
+                input->setTextValue("Walk");
+                input->accept();
+            } else if (auto *error = qobject_cast<QMessageBox *>(dialog)) {
+                unexpected = error->text();
+                dialog->reject();
+            }
+        });
+        modal.start(15);
+        w.openModel(model);
+        check(unexpected.isEmpty(), qPrintable(unexpected));
+        auto *list = w.findChild<QListWidget *>();
+        int count = list->count();
+        check(count > 0, "Model clips missing");
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(argv[2])});
+        QDragEnterEvent enter({100, 100}, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &enter);
+        QDropEvent drop({100, 100}, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &drop);
+        check(unexpected.isEmpty(), qPrintable(unexpected));
+        check(acceptedImport && list->count() == count + 1, "Clip import failed");
+        auto click = [&](QString tip) {
+            for (auto *b : w.findChildren<QPushButton *>())
+                if (b->accessibleName() == tip) {
+                    b->click();
+                    return;
+                }
+            throw std::runtime_error("Control not found");
+        };
+        click("Rename clip");
+        check(list->currentItem()->text() == "Walk", "Rename failed");
+        auto *view = w.findChild<QOpenGLWidget *>();
+        check(view && view->isValid(), "OpenGL viewport unavailable");
+        click("Start of clip");
+        QTest::qWait(40);
+        auto first = view->grabFramebuffer();
+        click("End of clip");
+        click("Previous frame");
+        QTest::qWait(40);
+        auto second = view->grabFramebuffer();
+        check(!first.isNull() && first != second, "Animation preview did not change");
+        click("Start of clip");
+        click("Play or pause");
+        QTest::qWait(410);
+        click("Play or pause");
+        if (argc > 3)
+            check(w.grab().save(argv[3]), "Could not save screenshot");
+        click("Export character");
+        check(unexpected.isEmpty(), qPrintable(unexpected));
+        auto subset = Scene::read(dir.filePath("selected.glb"));
+        check(subset.clips.size() == 1 && subset.clips[0].name == "Walk", "Selected clip export failed");
+        click("Save in original format");
+        check(unexpected.isEmpty(), qPrintable(unexpected));
+        w.openModel(model);
+        check(list->count() == count + 1, "Saved clip missing");
+        auto matches = list->findItems("Walk", Qt::MatchExactly);
+        check(!matches.isEmpty(), "Clip name did not survive saving");
+        list->setCurrentItem(matches.front());
+        click("Delete selected clips");
+        check(list->count() == count, "Delete failed");
+        w.activateWindow();
+        list->setFocus();
+        QTest::qWait(150);
+        QTest::keyClick(&w, Qt::Key_Z, Qt::ControlModifier);
+        check(list->count() == count + 1, "Undo failed");
+        click("Delete selected clips");
+        click("Save in original format");
+        w.openModel(model);
+        check(unexpected.isEmpty(), qPrintable(unexpected));
+        check(list->count() == count, "Deleted clip returned");
+        qInfo() << "PASS: viewer import, animated preview, rename, undo, save, delete and reopen";
+    } catch (const std::exception &e) {
+        qCritical() << e.what();
+        return 1;
+    }
+    return 0;
+}

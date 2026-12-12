@@ -1,0 +1,734 @@
+#include "window.h"
+#include "icons.h"
+#include "view.h"
+#include "timeline.h"
+#include <QtWidgets>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QProcess>
+#include <cmath>
+#include <functional>
+
+namespace {
+const QString formats = "Character files (*.fbx *.FBX *.glb *.GLB)";
+class Change : public QUndoCommand {
+  public:
+    Change(QString label, std::function<void()> apply, std::function<void()> restore)
+        : QUndoCommand(label), apply(std::move(apply)), restore(std::move(restore)) {}
+    void redo() override { apply(); }
+    void undo() override { restore(); }
+
+  private:
+    std::function<void()> apply, restore;
+};
+QPushButton *button(QString text, QString tip, QLayout *layout, std::function<void()> fn) {
+    auto *b = new QPushButton(text);
+    b->setToolTip(tip);
+    b->setAccessibleName(tip);
+    layout->addWidget(b);
+    QObject::connect(b, &QPushButton::clicked, b, std::move(fn));
+    return b;
+}
+QString uniqueName(QString name, const QSet<QString> &used) {
+    if (!used.contains(name.toCaseFolded()))
+        return name;
+    for (int i = 2;; ++i) {
+        auto version = QString("%1 (%2)").arg(name).arg(i);
+        if (!used.contains(version.toCaseFolded()))
+            return version;
+    }
+}
+void message(QWidget *parent, const std::exception &e) {
+    QMessageBox::warning(parent, "SimpleAnimImport", QString::fromUtf8(e.what()));
+}
+} // namespace
+
+Window::Window() {
+    auto dark = palette();
+    dark.setColor(QPalette::WindowText, QColor("#e5e9f1"));
+    dark.setColor(QPalette::ButtonText, QColor("#e5e9f1"));
+    dark.setColor(QPalette::Text, QColor("#e5e9f1"));
+    dark.setColor(QPalette::Base, QColor("#20232a"));
+    dark.setColor(QPalette::Button, QColor("#2a2e36"));
+    dark.setColor(QPalette::Window, QColor("#1b1e24"));
+    setPalette(dark);
+    setAcceptDrops(true);
+    resize(1240, 750);
+    setMinimumSize(850, 525);
+    setStyleSheet(R"(
+    QWidget {background:#1b1e24;color:#e5e9f1;font:10pt "Inter","Segoe UI",sans-serif;}
+    QPushButton,QToolButton,QComboBox,QDoubleSpinBox,QLineEdit {background:#2a2e36;border:1px solid #484e59;border-radius:5px;padding:6px 10px;}
+    QPushButton:hover,QToolButton:hover {background:#353b46;}
+    QPushButton:checked,QToolButton:checked {background:#245991;border-color:#488cdb;}
+    QPushButton:disabled {color:#767e8b;}
+    QListWidget,QListView,QTableWidget {background:#20232a;border:0;outline:0;selection-background-color:#236ac4;}
+    QListWidget::item {padding:9px 8px;border-bottom:1px solid #333740;}
+    QListWidget::item:selected {background:#236ac4;color:white;}
+    QFrame#panel {border:1px solid #424751;border-radius:7px;background:#20232a;}
+    QSplitter::handle {background:#16191d;width:5px;}
+    QHeaderView::section {background:#272c34;color:#d9e1ed;padding:5px;}
+    QToolTip {background:#262b32;color:white;border:1px solid #67707d;}
+    )");
+    auto *center = new QWidget;
+    setCentralWidget(center);
+    auto *outer = new QVBoxLayout(center);
+    outer->setContentsMargins(8, 7, 8, 6);
+    outer->setSpacing(7);
+    auto *bar = new QHBoxLayout;
+    outer->addLayout(bar);
+    auto *open = button("Open Model…", "Open model", bar, [this] {
+        auto p = QFileDialog::getOpenFileName(this, "Open Model", QFileInfo(source).absolutePath(), formats);
+        if (!p.isEmpty())
+            openModel(p);
+    });
+    open->setIcon(lineIcon(Icon::Open));
+    open->setShortcut(QKeySequence::Open);
+    addButton = button("Add Animations…", "Add animations", bar, [this] { chooseAdd(); });
+    saveButton = button("Save", "Save in original format", bar, [this] { save(false); });
+    saveButton->setIcon(lineIcon(Icon::Save));
+    saveButton->setShortcut(QKeySequence::Save);
+    exportButton = button("Export…", "Export character", bar, [this] { save(true); });
+    addButton->setIcon(lineIcon(Icon::Add));
+    exportButton->setIcon(lineIcon(Icon::Export));
+    for (auto *b : {open, addButton, saveButton, exportButton}) {
+        b->setIconSize({20, 20});
+        b->setMinimumHeight(38);
+        b->setStyleSheet("font-size:12pt;padding:5px 14px;");
+    }
+    bar->addStretch();
+    auto *split = new QSplitter;
+    outer->addWidget(split, 1);
+    view = new View;
+    split->addWidget(view);
+    auto *tools = new QWidget(view);
+    tools->setStyleSheet("background:transparent;");
+    auto *row = new QHBoxLayout(tools);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(3);
+    auto *orbit = button("", "Orbit", row, [this] { view->panTool = false; });
+    auto *pan = button("", "Pan", row, [this] { view->panTool = true; });
+    auto *modes = new QButtonGroup(this);
+    for (auto *b : {orbit, pan}) {
+        b->setCheckable(true);
+        modes->addButton(b);
+    }
+    orbit->setChecked(true);
+    auto *skeleton = button("", "Show skeleton", row, [this] {
+        view->bones = !view->bones;
+        view->update();
+    });
+    skeleton->setCheckable(true);
+    auto *frame = button("", "Frame model", row, [this] { view->frame(); });
+    frame->setShortcut(QKeySequence("F"));
+    for (auto [b, icon] : {std::pair(orbit, Icon::Orbit), std::pair(pan, Icon::Pan),
+                           std::pair(skeleton, Icon::Skeleton), std::pair(frame, Icon::Frame)}) {
+        b->setIcon(lineIcon(icon));
+        b->setIconSize({18, 18});
+        b->setFixedSize(34, 32);
+    }
+    tools->move(10, 10);
+    tools->adjustSize();
+    auto *panel = new QFrame;
+    panel->setObjectName("panel");
+    auto *side = new QVBoxLayout(panel);
+    auto *title = new QLabel("Clips");
+    title->setStyleSheet("font-size:15pt;font-weight:bold;background:transparent;");
+    side->addWidget(title);
+    search = new QLineEdit;
+    search->setPlaceholderText("Search clips…");
+    search->setClearButtonEnabled(true);
+    side->addWidget(search);
+    list = new QListWidget;
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    side->addWidget(list, 1);
+    auto *actions = new QHBoxLayout;
+    side->addLayout(actions);
+    renameButton = button("Rename…", "Rename clip", actions, [this] {
+        if (current < 0)
+            return;
+        auto next = entries;
+        auto pos = std::find_if(next.begin(), next.end(), [this](auto &e) { return e.index == current; });
+        if (pos == next.end())
+            return;
+        bool ok;
+        auto name = QInputDialog::getText(this, "Rename Clip", "Clip name", QLineEdit::Normal, pos->name, &ok)
+                        .trimmed();
+        if (!ok || name.isEmpty() || name == pos->name)
+            return;
+        for (auto &e : next)
+            if (e.index != current && !e.name.compare(name, Qt::CaseInsensitive)) {
+                QMessageBox::information(this, "Rename Clip", "A clip already uses this name.");
+                return;
+            }
+        pos->name = name;
+        edit(std::move(next), current, "Rename clip");
+    });
+    renameButton->setMinimumHeight(36);
+    renameButton->setShortcut(QKeySequence("F2"));
+    deleteButton = button("Delete", "Delete selected clips", actions, [this] {
+        QSet<int> remove;
+        for (auto *i : list->selectedItems())
+            if (!i->isHidden())
+                remove.insert(i->data(Qt::UserRole).toInt());
+        auto next = entries;
+        std::erase_if(next, [&](auto &e) { return remove.contains(e.index); });
+        int focus = next.empty() ? -1 : next.front().index;
+        edit(std::move(next), focus, "Delete clips");
+    });
+    deleteButton->setMinimumHeight(36);
+    deleteButton->setShortcut(QKeySequence::Delete);
+    renameButton->setIcon(lineIcon(Icon::Rename));
+    deleteButton->setIcon(lineIcon(Icon::Delete));
+    split->addWidget(panel);
+    split->setStretchFactor(0, 4);
+    split->setStretchFactor(1, 1);
+    split->setSizes({920, 300});
+    auto *transport = new QHBoxLayout;
+    outer->addLayout(transport);
+    button("⏮", "Start of clip", transport, [this] { seek(0); });
+    button("◀", "Previous frame", transport, [this] {
+        play(false);
+        if (current >= 0)
+            seek(timeline->seconds - scene->clips[current].frameStep);
+    });
+    playButton = button("▶", "Play or pause", transport, [this] { play(!timer.isActive()); });
+    playButton->setShortcut(QKeySequence(Qt::Key_Space));
+    playButton->setCheckable(true);
+    button("▸", "Next frame", transport, [this] {
+        play(false);
+        if (current >= 0)
+            seek(timeline->seconds + scene->clips[current].frameStep);
+    });
+    button("⏭", "End of clip", transport, [this] {
+        play(false);
+        seek(timeline->duration);
+    });
+    loopButton = button("∞  Loop", "Loop playback", transport, [] {});
+    loopButton->setCheckable(true);
+    loopButton->setChecked(true);
+    for (int i = 0; i < transport->count(); ++i) {
+        if (auto *b = qobject_cast<QPushButton *>(transport->itemAt(i)->widget())) {
+            b->setMinimumSize(42, 35);
+            b->setStyleSheet("font-size:12pt;");
+        }
+    }
+    transport->addSpacing(12);
+    transport->addWidget(new QLabel("Speed"));
+    speed = new QDoubleSpinBox;
+    speed->setRange(0.1, 4);
+    speed->setSingleStep(0.25);
+    speed->setValue(1);
+    speed->setSuffix(" ×");
+    transport->addWidget(speed);
+    transport->addStretch();
+    clockLabel = new QLabel;
+    transport->addWidget(clockLabel);
+    timeline = new Timeline;
+    outer->addWidget(timeline);
+    timeline->seek = [this](double t) {
+        play(false);
+        seek(t);
+    };
+    connect(list, &QListWidget::currentItemChanged, this, [this] { select(true); });
+    connect(list, &QListWidget::itemClicked, this, [this] {
+        if (!timer.isActive() && list->selectedItems().size() == 1)
+            play(true);
+    });
+    connect(list, &QListWidget::itemSelectionChanged, this, [this] { updateButtons(); });
+    connect(search, &QLineEdit::textChanged, this, [this](const QString &q) {
+        for (int i = 0; i < list->count(); ++i) {
+            auto *item = list->item(i);
+            item->setHidden(!item->text().contains(q, Qt::CaseInsensitive));
+        }
+        updateButtons();
+    });
+    for (auto [act, key] : {std::pair(history.createUndoAction(this), QKeySequence::Undo),
+                            std::pair(history.createRedoAction(this), QKeySequence::Redo)}) {
+        act->setShortcut(key);
+        addAction(act);
+        list->addAction(act);
+    }
+    list->setContextMenuPolicy(Qt::ActionsContextMenu);
+    connect(&history, &QUndoStack::cleanChanged, this, [this](bool) { updateButtons(); });
+    timer.setInterval(16);
+    timer.setTimerType(Qt::PreciseTimer);
+    connect(&timer, &QTimer::timeout, this, [this] {
+        double t = timeline->seconds + elapsed.restart() * 0.001 * speed->value();
+        if (t >= timeline->duration) {
+            if (loopButton->isChecked() && timeline->duration > 0)
+                t = std::fmod(t, timeline->duration);
+            else {
+                play(false);
+                t = timeline->duration;
+            }
+        }
+        seek(t);
+    });
+    seek(0);
+    updateButtons();
+}
+QString Window::tempFile() { return temp.filePath(QString("scene-%1.glb").arg(++serial)); }
+void Window::updateButtons() {
+    bool loaded = bool(scene);
+    setWindowTitle((source.isEmpty()
+                        ? QString()
+                        : QFileInfo(source).fileName() + (history.isClean() ? "" : " *") + " — ") +
+                   "SimpleAnimImport");
+    addButton->setEnabled(loaded);
+    saveButton->setEnabled(loaded);
+    exportButton->setEnabled(loaded);
+    int selected = 0;
+    for (auto *i : list->selectedItems())
+        if (!i->isHidden())
+            ++selected;
+    renameButton->setEnabled(selected == 1 && list->currentItem() && !list->currentItem()->isHidden());
+    deleteButton->setEnabled(selected > 0);
+    playButton->setEnabled(current >= 0);
+}
+void Window::seek(double t) {
+    timeline->seconds = std::clamp(t, 0., timeline->duration);
+    timeline->update();
+    view->setPose(current, timeline->seconds);
+    clockLabel->setText(
+        QString("%1 s / %2 s").arg(timeline->seconds, 0, 'f', 2).arg(timeline->duration, 0, 'f', 2));
+}
+void Window::play(bool on) {
+    playButton->setChecked(on && current >= 0 && timeline->duration > 0);
+    if (on && current >= 0 && timeline->duration > 0) {
+        if (timeline->seconds >= timeline->duration)
+            seek(0);
+        elapsed.restart();
+        timer.start();
+        playButton->setText("Ⅱ");
+    } else {
+        timer.stop();
+        playButton->setText("▶");
+    }
+}
+void Window::select(bool autoPlay) {
+    play(false);
+    auto *i = list->currentItem();
+    current = i ? i->data(Qt::UserRole).toInt() : -1;
+    view->changeClip(current);
+    timeline->name = i ? i->text() : QString();
+    timeline->duration = current >= 0 ? scene->clips.at(current).duration : 0;
+    seek(0);
+    if (autoPlay)
+        play(true);
+    updateButtons();
+}
+void Window::refresh(int focus) {
+    QSignalBlocker block(list);
+    list->clear();
+    int row = -1;
+    for (auto &e : entries) {
+        auto *i = new QListWidgetItem(lineIcon(Icon::Clip), e.name, list);
+        i->setData(Qt::UserRole, e.index);
+        i->setHidden(!e.name.contains(search->text(), Qt::CaseInsensitive));
+        if (e.index == focus)
+            row = list->count() - 1;
+    }
+    list->setCurrentRow(row);
+    select(false);
+}
+void Window::edit(std::vector<Entry> next, int focus, const QString &label) {
+    auto prior = entries;
+    int old = current;
+    history.push(new Change(
+        label,
+        [this, next, focus] {
+            entries = next;
+            refresh(focus);
+        },
+        [this, prior, old] {
+            entries = prior;
+            refresh(old);
+        }));
+}
+bool Window::discard() {
+    if (history.isClean())
+        return true;
+    auto choice = QMessageBox::question(this, "Unsaved Changes", "Save your clip changes?",
+                                        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+    return choice == QMessageBox::Discard || (choice == QMessageBox::Save && save(false));
+}
+void Window::keyPressEvent(QKeyEvent *event) {
+    if (!busy && event->matches(QKeySequence::Undo)) {
+        history.undo();
+        event->accept();
+        return;
+    }
+    if (!busy && event->matches(QKeySequence::Redo)) {
+        history.redo();
+        event->accept();
+        return;
+    }
+    QMainWindow::keyPressEvent(event);
+}
+void Window::closeEvent(QCloseEvent *e) {
+    if (busy || !discard())
+        e->ignore();
+    else
+        e->accept();
+}
+QJsonObject Window::job(QJsonObject req, const QString &label) {
+    if (!temp.isValid())
+        throw std::runtime_error("Cannot create a temporary workspace");
+    const QString request = temp.filePath("request.json"), reply = temp.filePath("reply.json");
+    QFile::remove(reply);
+    QFile file(request);
+    QByteArray data = QJsonDocument(req).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size())
+        throw std::runtime_error("Cannot prepare import request");
+    file.close();
+    auto blender = qEnvironmentVariable("SIMPLEANIM_BLENDER", "blender");
+    QString script = QCoreApplication::applicationDirPath() + "/io/worker.py";
+    QProcess proc;
+    proc.setProcessChannelMode(QProcess::MergedChannels);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("BLENDER_USER_RESOURCES", temp.filePath("blender"));
+    env.insert("PYTHONDONTWRITEBYTECODE", "1");
+    proc.setProcessEnvironment(env);
+    QProgressDialog progress(label, "Cancel", 0, 0, this);
+    progress.setWindowTitle("SimpleAnimImport");
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setMinimumDuration(0);
+    progress.setAutoClose(false);
+    QEventLoop loop;
+    connect(&proc, &QProcess::finished, &loop, &QEventLoop::quit);
+    connect(&progress, &QProgressDialog::canceled, &proc, [&] { proc.kill(); });
+    proc.start(blender, {"--background", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
+                         "--python", script, "--", request, reply});
+    if (!proc.waitForStarted())
+        throw std::runtime_error("Cannot start Blender. Set SIMPLEANIM_BLENDER to its executable.");
+    if (proc.state() != QProcess::NotRunning) {
+        progress.show();
+        loop.exec();
+    }
+    if (progress.wasCanceled())
+        throw std::runtime_error("Operation cancelled");
+    QFile response(reply);
+    if (proc.exitCode() != 0 || !response.open(QIODevice::ReadOnly))
+        throw std::runtime_error(
+            ("Blender could not finish.\n" + QString::fromUtf8(proc.readAll()).right(1600)).toStdString());
+    QJsonParseError error;
+    auto result = QJsonDocument::fromJson(response.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !result.isObject())
+        throw std::runtime_error("Invalid Blender reply");
+    auto ob = result.object();
+    if (ob.contains("error"))
+        throw std::runtime_error(ob["error"].toString().toStdString());
+    return ob;
+}
+void Window::openModel(QString path) {
+    if (busy || !discard())
+        return;
+    QScopedValueRollback guard(busy, true);
+    play(false);
+    auto output = tempFile();
+    try {
+        job({{"operation", "open"}, {"source", path}, {"output", output}},
+            "Opening " + QFileInfo(path).fileName() + "…");
+        auto loaded = std::make_shared<Scene>(Scene::read(output));
+        history.clear();
+        entries.clear();
+        source = QFileInfo(path).absoluteFilePath();
+        if (!base.isEmpty())
+            QFile::remove(base);
+        base = output;
+        scene = loaded;
+        search->clear();
+        view->setScene(scene, true);
+        for (size_t i = 0; i < scene->clips.size(); ++i)
+            entries.push_back({int(i), scene->clips[i].name});
+        refresh(entries.empty() ? -1 : 0);
+    } catch (const std::exception &e) {
+        QFile::remove(output);
+        message(this, e);
+    }
+}
+void Window::chooseAdd() {
+    QFileDialog dialog(this, "Add Animations", QFileInfo(source).absolutePath(), formats);
+    dialog.setFileMode(QFileDialog::ExistingFiles);
+    if (dialog.exec())
+        add(dialog.selectedFiles());
+}
+QJsonObject Window::mappingDialog(const QJsonObject &report, bool &accepted) {
+    QDialog dialog(this);
+    dialog.setWindowTitle("Match Skeleton");
+    dialog.resize(570, 580);
+    QVBoxLayout layout(&dialog);
+    layout.addWidget(
+        new QLabel("Match the source bones to this character. This mapping is saved for this rig pair."));
+    QStringList issues;
+    for (auto i : report["issues"].toArray())
+        issues << i.toString();
+    auto *reason = new QLabel("Review: " + issues.join(", "));
+    reason->setWordWrap(true);
+    layout.addWidget(reason);
+    QTableWidget table;
+    table.setColumnCount(2);
+    table.setHorizontalHeaderLabels({"Source bone", "Target bone"});
+    table.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    layout.addWidget(&table);
+    auto src = report["sourceBones"].toObject(), dst = report["targetBones"].toObject(),
+         automatic = report["mapping"].toObject();
+    for (auto it = src.begin(); it != src.end(); ++it) {
+        int row = table.rowCount();
+        table.insertRow(row);
+        auto *cell = new QTableWidgetItem(it.value().toString());
+        cell->setData(Qt::UserRole, it.key());
+        cell->setFlags(Qt::ItemIsEnabled);
+        table.setItem(row, 0, cell);
+        auto *combo = new QComboBox;
+        combo->addItem("Skip", -1);
+        for (auto j = dst.begin(); j != dst.end(); ++j)
+            combo->addItem(j.value().toString(), j.key().toInt());
+        combo->setCurrentIndex(combo->findData(automatic.value(it.key()).toInt(-1)));
+        table.setCellWidget(row, 1, combo);
+    }
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout.addWidget(&buttons);
+    connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    accepted = dialog.exec() == QDialog::Accepted;
+    QJsonObject result;
+    for (int i = 0; i < table.rowCount(); ++i)
+        result[table.item(i, 0)->data(Qt::UserRole).toString()] =
+            static_cast<QComboBox *>(table.cellWidget(i, 1))->currentData().toInt();
+    return result;
+}
+void Window::add(QStringList paths) {
+    if (busy || !scene || paths.isEmpty())
+        return;
+    QScopedValueRollback guard(busy, true);
+    play(false);
+    QStringList files;
+    for (auto &path : paths) {
+        QFileInfo info(path);
+        if (info.isDir()) {
+            QDirIterator it(path, QDir::Files, QDirIterator::Subdirectories);
+            QStringList batch;
+            while (it.hasNext()) {
+                auto candidate = it.next();
+                auto ext = it.fileInfo().suffix().toLower();
+                if ((ext == "fbx" || ext == "glb") &&
+                    QFileInfo(candidate).canonicalFilePath() != QFileInfo(source).canonicalFilePath())
+                    batch << candidate;
+            }
+            batch.sort(Qt::CaseInsensitive);
+            files += batch;
+        } else
+            files << path;
+    }
+    files.removeDuplicates();
+    if (files.isEmpty())
+        return;
+    QString working = base;
+    std::vector<Entry> added;
+    QStringList warnings;
+    QSettings settings;
+    auto profiles = QJsonDocument::fromJson(settings.value("boneMappings").toByteArray()).object();
+    QSet<QString> used;
+    for (auto &e : entries)
+        used.insert(e.name.toCaseFolded());
+    try {
+        for (int i = 0; i < files.size(); ++i) {
+            auto output = tempFile();
+            QJsonObject req{
+                {"operation", "add"}, {"source", files[i]}, {"base", working}, {"output", output}};
+            QString filename = QFileInfo(files[i]).fileName();
+            try {
+                QJsonObject res;
+                for (;;) {
+                    req["profiles"] = profiles;
+                    res = job(req,
+                              QString("Binding %1 (%2 of %3)…").arg(filename).arg(i + 1).arg(files.size()));
+                    if (!res["mappingRequired"].toBool())
+                        break;
+                    bool accepted = false;
+                    auto map = mappingDialog(res, accepted);
+                    if (!accepted)
+                        throw std::runtime_error("Bone mapping skipped");
+                    profiles[res["signature"].toString()] = map;
+                }
+                settings.setValue("boneMappings", QJsonDocument(profiles).toJson(QJsonDocument::Compact));
+                for (auto v : res["added"].toArray()) {
+                    auto clip = v.toObject();
+                    auto name = uniqueName(clip["name"].toString(), used);
+                    used.insert(name.toCaseFolded());
+                    added.push_back({clip["index"].toInt(), name});
+                }
+                QStringList skipped;
+                for (auto b : res["skipped"].toArray())
+                    skipped << b.toString();
+                if (!skipped.isEmpty())
+                    warnings << filename + " — Unmapped bones: " + skipped.join(", ");
+                if (working != base)
+                    QFile::remove(working);
+                working = output;
+            } catch (const std::exception &e) {
+                QFile::remove(output);
+                if (QString::fromUtf8(e.what()) == "Operation cancelled")
+                    throw;
+                warnings << filename + " — " + QString::fromUtf8(e.what());
+            }
+        }
+        if (added.empty())
+            throw std::runtime_error(warnings.join("\n").toStdString());
+        QDialog dialog(this);
+        dialog.setWindowTitle("Add Animations");
+        dialog.resize(530, 400);
+        QVBoxLayout layout(&dialog);
+        layout.addWidget(new QLabel("Choose the takes to add and edit their clip names."));
+        QTableWidget table;
+        table.setColumnCount(1);
+        table.setHorizontalHeaderLabels({"Clip name"});
+        table.horizontalHeader()->setStretchLastSection(true);
+        for (auto &e : added) {
+            int row = table.rowCount();
+            table.insertRow(row);
+            auto *item = new QTableWidgetItem(e.name);
+            item->setCheckState(Qt::Checked);
+            table.setItem(row, 0, item);
+        }
+        layout.addWidget(&table);
+        if (!warnings.isEmpty()) {
+            auto *details = new QPlainTextEdit(warnings.join("\n"));
+            details->setReadOnly(true);
+            details->setMaximumHeight(80);
+            layout.addWidget(details);
+        }
+        QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        layout.addWidget(&buttons);
+        connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        auto next = entries;
+        int focus = -1;
+        for (;;) {
+            if (!dialog.exec()) {
+                QFile::remove(working);
+                return;
+            }
+            next = entries;
+            used.clear();
+            for (auto &e : entries)
+                used.insert(e.name.toCaseFolded());
+            focus = -1;
+            bool valid = true;
+            for (int i = 0; i < table.rowCount(); ++i) {
+                auto *item = table.item(i, 0);
+                if (item->checkState() != Qt::Checked)
+                    continue;
+                auto name = item->text().trimmed();
+                if (name.isEmpty() || used.contains(name.toCaseFolded())) {
+                    valid = false;
+                    break;
+                }
+                used.insert(name.toCaseFolded());
+                if (focus < 0)
+                    focus = added[i].index;
+                next.push_back({added[i].index, name});
+            }
+            if (valid)
+                break;
+            QMessageBox::information(this, "Clip Names", "Give each selected clip a unique, nonempty name.");
+        }
+        if (focus < 0) {
+            QFile::remove(working);
+            return;
+        }
+        auto loaded = std::make_shared<Scene>(Scene::read(working));
+        QFile::remove(base);
+        base = working;
+        scene = loaded;
+        view->setScene(scene, false);
+        search->clear();
+        edit(std::move(next), focus, "Add animations");
+        play(true);
+    } catch (const std::exception &e) {
+        if (working != base)
+            QFile::remove(working);
+        message(this, e);
+    }
+}
+bool Window::save(bool exporting) {
+    if (busy || !scene)
+        return false;
+    QString path = source;
+    QSet<int> selected;
+    if (exporting) {
+        for (auto *i : list->selectedItems())
+            if (!i->isHidden())
+                selected.insert(i->data(Qt::UserRole).toInt());
+        QDialog dialog(this);
+        dialog.setWindowTitle("Export Character");
+        QFormLayout layout(&dialog);
+        QComboBox profile;
+        profile.addItem("Godot · Binary glTF (.glb)", "glb");
+        profile.addItem("Unity · FBX (.fbx)", "fbx");
+        layout.addRow("Format", &profile);
+        QComboBox scope;
+        scope.addItem(QString("All clips (%1)").arg(entries.size()));
+        if (!selected.isEmpty())
+            scope.addItem(QString("Selected clips (%1)").arg(selected.size()));
+        layout.addRow("Animations", &scope);
+        QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        layout.addRow(&buttons);
+        connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        if (!dialog.exec())
+            return false;
+        if (scope.currentIndex() == 0)
+            selected.clear();
+        auto ext = profile.currentData().toString();
+        QFileDialog dest(this, "Export Character", QFileInfo(source).absolutePath(),
+                         "Character (*." + ext + ")");
+        dest.setAcceptMode(QFileDialog::AcceptSave);
+        dest.setDefaultSuffix(ext);
+        dest.selectFile(QFileInfo(source).completeBaseName() + "-animated." + ext);
+        if (!dest.exec())
+            return false;
+        path = dest.selectedFiles().value(0);
+        if (QFileInfo(path).suffix().compare(ext, Qt::CaseInsensitive)) {
+            QMessageBox::warning(this, "Export Character", "The filename must end in ." + ext);
+            return false;
+        }
+    }
+    QScopedValueRollback guard(busy, true);
+    play(false);
+    QJsonArray items;
+    for (auto &e : entries)
+        if (selected.isEmpty() || selected.contains(e.index))
+            items.append(QJsonObject{{"index", e.index}, {"name", e.name}});
+    try {
+        job({{"operation", "save"}, {"base", base}, {"output", path}, {"clips", items}},
+            "Writing and checking " + QFileInfo(path).fileName() + "…");
+        if (!exporting)
+            history.setClean();
+        statusBar()->showMessage("Saved " + QDir::toNativeSeparators(path), 5000);
+        return true;
+    } catch (const std::exception &e) {
+        message(this, e);
+        return false;
+    }
+}
+void Window::dragEnterEvent(QDragEnterEvent *e) {
+    if (!busy && e->mimeData()->hasUrls())
+        e->acceptProposedAction();
+}
+void Window::dropEvent(QDropEvent *e) {
+    QStringList paths;
+    for (auto &u : e->mimeData()->urls())
+        if (u.isLocalFile())
+            paths << u.toLocalFile();
+    if (paths.isEmpty() || busy)
+        return;
+    if (!scene) {
+        openModel(paths.takeFirst());
+        if (!scene)
+            return;
+    }
+    if (!paths.isEmpty())
+        add(paths);
+}
