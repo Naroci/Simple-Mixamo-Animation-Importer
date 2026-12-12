@@ -47,6 +47,50 @@ class Glb:
         accessors.append(a)
         return len(accessors)-1
 
+    def prune_deleted_tracks(self):
+        """Keep geometry, skins, morphs, images and selected clip data in a compact buffer."""
+        # Unknown extensions can reference accessors or buffer views of their own.
+        if any(not name.startswith('KHR_materials_') and name != 'KHR_texture_transform'
+               for name in self.doc.get('extensionsUsed', [])):
+            return
+        acc_refs, view_refs = [], []
+        for mesh in self.doc.get('meshes', []):
+            for primitive in mesh['primitives']:
+                if 'indices' in primitive:
+                    acc_refs.append((primitive, 'indices'))
+                for attrs in [primitive['attributes'], *primitive.get('targets', [])]:
+                    acc_refs.extend((attrs, key) for key in attrs)
+        acc_refs.extend((s, 'inverseBindMatrices') for s in self.doc.get('skins', []) if 'inverseBindMatrices' in s)
+        for animation in self.doc.get('animations', []):
+            for sampler in animation['samplers']:
+                acc_refs.extend([(sampler, 'input'), (sampler, 'output')])
+        view_refs.extend((img, 'bufferView') for img in self.doc.get('images', []) if 'bufferView' in img)
+
+        def keep(key, refs):
+            original = self.doc[key]
+            used = sorted({ob[field] for ob, field in refs})
+            remap = {old: new for new, old in enumerate(used)}
+            for ob, field in refs:
+                ob[field] = remap[ob[field]]
+            self.doc[key] = [original[i] for i in used]
+
+        keep('accessors', acc_refs)
+        for accessor in self.doc['accessors']:
+            if 'bufferView' in accessor:
+                view_refs.append((accessor, 'bufferView'))
+            for part in ('values', 'indices'):
+                sparse = accessor.get('sparse', {}).get(part)
+                if sparse:
+                    view_refs.append((sparse, 'bufferView'))
+        keep('bufferViews', view_refs)
+        data = bytearray()
+        for view in self.doc['bufferViews']:
+            offset = view.get('byteOffset', 0)
+            view['byteOffset'] = len(data)
+            data.extend(self.bin[offset:offset+view['byteLength']])
+            data.extend(bytes(-len(data) % 4))
+        self.bin = data
+
     def write(self, path):
         self.doc['buffers'][0]['byteLength'] = len(self.bin)
         meta = json.dumps(self.doc, ensure_ascii=False, separators=(',', ':')).encode()

@@ -21,7 +21,9 @@ def load(path, scratch):
     if path.suffix.lower() != '.fbx':
         raise ValueError("Choose an FBX or GLB file")
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.wm.fbx_import(filepath=str(path))
+    if 'FINISHED' not in bpy.ops.wm.fbx_import(filepath=str(path)):
+        raise ValueError("Blender could not open the FBX file")
+    scratch.unlink(missing_ok=True)
     # Blender's importer adopts the FBX scene rate. Keep the original action timing.
     bpy.ops.export_scene.gltf(filepath=str(scratch), export_animation_mode='ACTIONS',
                               export_anim_slide_to_zero=True, export_rest_position_armature=True)
@@ -101,6 +103,8 @@ def save(req, scratch):
         asset.doc['animations'] = selected
     else:
         asset.doc.pop('animations', None)
+    if len(selected) != len(clips):
+        asset.prune_deleted_tracks()
     path = Path(req['output'])
     names = sorted(a['name'] for a in selected)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix='.simpleanim-') as folder:
@@ -116,6 +120,17 @@ def save(req, scratch):
             raise ValueError("Reopening the export returned different clip names")
         if not check.doc.get('skins') or len(check.doc.get('meshes', [])) != len(asset.doc['meshes']):
             raise ValueError("Reopening the export returned an incomplete character")
+        if asset.doc.get('images') and not check.doc.get('images'):
+            raise ValueError("Reopening the export returned a character without its textures")
+        def durations(glb):
+            spans = {}
+            for animation in glb.doc.get('animations', []):
+                times = [glb.array(s['input']) for s in animation['samplers']]
+                spans[animation['name']] = max(t[-1, 0] for t in times) - min(t[0, 0] for t in times)
+            return spans
+        expected, actual = durations(asset), durations(check)
+        if any(abs(duration - actual[name]) > 1/30 + 0.001 for name, duration in expected.items()):
+            raise ValueError("Reopening the export changed a clip's duration")
         os.replace(candidate, path)
     return {}
 

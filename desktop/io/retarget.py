@@ -120,6 +120,14 @@ def transfer(src, dst, source, target, mapping, animation):
     tframe, tlength = basis(target, 1)
     orientation = tframe @ sframe.inverted()
     ratio = tlength / slength
+    # Mixamo normally stores motion on Hips. Some multi-take files also animate
+    # its armature object, which lives outside the skin joint list.
+    mapping = dict(mapping)
+    si, ti = anatomical['hips']
+    while si in source.parent and ti in target.parent:
+        si, ti = source.parent[si], target.parent[ti]
+        if si not in source.joints and ti not in target.joints:
+            mapping[si] = ti
     times, channels, samplers = {}, [], []
     for ch in animation['channels']:
         i = ch['target'].get('node')
@@ -135,6 +143,10 @@ def transfer(src, dst, source, target, mapping, animation):
         tparent = target.world.get(target.parent.get(j), Matrix.Identity(4))
         st, sr, ss = source.local[i].decompose()
         tt, tr, ts = target.local[j].decompose()
+        target_node = dst.doc['nodes'][j]
+        if 'matrix' in target_node:
+            del target_node['matrix']
+            target_node.update(translation=list(tt), rotation=xyzw(tr).tolist(), scale=list(ts))
         if path == 'rotation':
             correction = tparent.to_quaternion().inverted() @ orientation @ sparent.to_quaternion()
             vals = multiply(multiply(xyzw(correction), vals), xyzw(sr.inverted() @ correction.inverted() @ tr))
