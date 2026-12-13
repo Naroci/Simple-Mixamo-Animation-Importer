@@ -32,28 +32,80 @@ layout(location=4) in vec4 weights;
 uniform mat4 vp, model;
 uniform samplerBuffer bones;
 uniform bool skinned;
-out vec3 n; out vec2 texcoord;
-mat4 joint(int i){int k=4*i;return mat4(texelFetch(bones,k),texelFetch(bones,k+1),texelFetch(bones,k+2),texelFetch(bones,k+3));}
+out vec3 n; out vec2 texcoord; out float influence;
+out vec4 vertexWeights; flat out ivec4 vertexJoints;
+mat4 joint(int i){int k=5*i;return mat4(texelFetch(bones,k),texelFetch(bones,k+1),texelFetch(bones,k+2),texelFetch(bones,k+3));}
 void main(){
     mat4 m=model;
+    influence=0;vertexWeights=vec4(0);vertexJoints=ivec4(-1);
     if(skinned && dot(weights,vec4(1))>0.0){
         m=mat4(0);
-        for(int i=0;i<4;++i)if(weights[i]>0.0)m+=weights[i]*joint(int(joints[i]));
+        for(int i=0;i<4;++i)if(weights[i]>0.0){
+            int j=int(joints[i]);
+            m+=weights[i]*joint(j);
+            vec2 meta=texelFetch(bones,5*j+4).xy;
+            vertexJoints[i]=int(meta.x);
+            vertexWeights[i]=weights[i]/dot(weights,vec4(1));
+            influence+=vertexWeights[i]*meta.y;
+        }
         m/=dot(weights,vec4(1));
     }
     n=transpose(inverse(mat3(m)))*normal; texcoord=uv;
     gl_Position=vp*m*vec4(position,1);
 })";
 constexpr auto fragmentShader = R"(#version 330 core
-in vec3 n; in vec2 texcoord; out vec4 color;
+in vec3 n; in vec2 texcoord; in float influence; out vec4 color;
+uniform bool maskOnly;
 uniform vec4 factor; uniform sampler2D diffuse; uniform bool textured;
 void main(){
     vec4 base=factor;
     if(textured)base*=texture(diffuse,texcoord);
     if(base.a<0.1)discard;
+    if(maskOnly){color=vec4(influence,0,0,1);return;}
     vec3 normal=normalize(n);
     float light=0.47+0.45*max(0.0,dot(normal,normalize(vec3(-0.6,1.0,0.85))))+0.16*max(0.0,normal.x);
-    color=vec4(pow(max(base.rgb*light,vec3(0)),vec3(1.0/2.2)),base.a);
+    vec3 shaded=pow(max(base.rgb*light,vec3(0)),vec3(1.0/2.2));
+    color=vec4(mix(shaded,vec3(1.0,0.75,0.03)*(0.78+0.22*clamp(light,0.0,1.0)),0.88*smoothstep(0.03,0.88,influence)),base.a);
+})";
+// Each covered fragment votes for the joint with the greatest interpolated skin weight.
+// The depth buffer selects the visible triangle, including across different meshes/skins.
+constexpr auto pickGeometry = R"(#version 330 core
+layout(triangles) in; layout(triangle_strip,max_vertices=3) out;
+in vec4 vertexWeights[]; flat in ivec4 vertexJoints[]; in vec2 texcoord[];
+flat out ivec4 ids[3]; flat out vec4 weightsAtVertex[3]; out vec3 bary; out vec2 uv;
+void main(){
+    for(int v=0;v<3;++v){
+        for(int j=0;j<3;++j){ids[j]=vertexJoints[j];weightsAtVertex[j]=vertexWeights[j];}
+        bary=vec3(0); bary[v]=1; uv=texcoord[v];
+        gl_Position=gl_in[v].gl_Position; EmitVertex();
+    }
+    EndPrimitive();
+})";
+constexpr auto pickFragment = R"(#version 330 core
+flat in ivec4 ids[3]; flat in vec4 weightsAtVertex[3]; in vec3 bary; in vec2 uv; out vec4 color;
+uniform vec4 factor; uniform bool textured; uniform sampler2D diffuse;
+void main(){
+    if(factor.a*(textured?texture(diffuse,uv).a:1.0)<0.1)discard;
+    int winner=-1;float maximum=0;
+    for(int v=0;v<3;++v)for(int k=0;k<4;++k){
+        int id=ids[v][k];if(id<0)continue;
+        float total=0;
+        for(int j=0;j<3;++j)total+=bary[j]*dot(weightsAtVertex[j],vec4(equal(ids[j],ivec4(id))));
+        if(total>maximum){maximum=total;winner=id;}
+    }
+    int code=winner+1;
+    color=vec4(code&255,(code>>8)&255,(code>>16)&255,255)/255.0;
+})";
+constexpr auto outlineFragment = R"(#version 330 core
+in vec2 ndc;out vec4 color;uniform sampler2D mask;uniform vec2 pixel;
+void main(){
+    vec2 uv=ndc*0.5+0.5;
+    float a=texture(mask,uv).r, low=a, high=a;
+    for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y){
+        float n=texture(mask,uv+vec2(x,y)*pixel).r;low=min(low,n);high=max(high,n);
+    }
+    if(low>=0.45 || high<0.45)discard;
+    color=vec4(0.13,0.90,0.99,1);
 })";
 constexpr auto floorVertex = R"(#version 330 core
 out vec2 ndc;
@@ -95,6 +147,7 @@ QVector3D back(float yaw, float pitch) {
 View::View(QWidget *parent) : QOpenGLWidget(parent) {
     setMinimumSize(360, 270);
     setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
     setToolTip("Drag to orbit · Shift-drag to pan · Scroll to zoom · Double-click to frame");
     auto *hud = new Hud(this);
     overlay = hud;
@@ -112,6 +165,8 @@ View::View(QWidget *parent) : QOpenGLWidget(parent) {
             painter.drawLine(origin, tip);
             painter.drawText(tip + QPointF(2, -2), QString("XYZ").mid(i, 1));
         }
+        if (editingMask)
+            paintSelection(painter);
         if (!scene) {
             painter.setPen(QColor("#d3dbe6"));
             painter.drawText(rect(), Qt::AlignCenter, "Open a model or drop an FBX or GLB here");
@@ -123,6 +178,7 @@ View::~View() {
         return;
     makeCurrent();
     clear();
+    maskBuffer.reset();
     glDeleteTextures(1, &jointsTexture);
     glDeleteBuffers(1, &jointsBuffer);
     glDeleteVertexArrays(1, &lineVao);
@@ -143,6 +199,13 @@ void View::initializeGL() {
             lines.link() && floorProgram.addShaderFromSourceCode(QOpenGLShader::Vertex, floorVertex) &&
             floorProgram.addShaderFromSourceCode(QOpenGLShader::Fragment, floorFragment) &&
             floorProgram.link();
+    ready = ready && pickProgram.addShaderFromSourceCode(QOpenGLShader::Vertex, vertexShader) &&
+            pickProgram.addShaderFromSourceCode(QOpenGLShader::Geometry, pickGeometry) &&
+            pickProgram.addShaderFromSourceCode(QOpenGLShader::Fragment, pickFragment) &&
+            pickProgram.link() &&
+            outlineProgram.addShaderFromSourceCode(QOpenGLShader::Vertex, floorVertex) &&
+            outlineProgram.addShaderFromSourceCode(QOpenGLShader::Fragment, outlineFragment) &&
+            outlineProgram.link();
     if (!ready)
         return;
     glGenBuffers(1, &jointsBuffer);
@@ -181,7 +244,10 @@ void View::setScene(std::shared_ptr<Scene> loaded, bool fit) {
 void View::changeClip(int index) {
     if (!scene)
         return;
-    scene->evaluate(index, 0);
+    changeClip(index >= 0 ? &scene->clips.at(index) : nullptr);
+}
+void View::changeClip(const Clip *clip) {
+    scene->evaluate(clip, 0);
     scene->measure();
     const auto center = (scene->minimum + scene->maximum) * 0.5f;
     target += center - cameraAnchor;
@@ -295,55 +361,31 @@ void View::paintGL() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
-    QMatrix4x4 proj, cam;
-    proj.perspective(42, float(width()) / std::max(1, height()),
-                     std::max(extent * 0.00001f, distance * 0.001f), distance + extent * 60);
-    auto direction = back(yaw, pitch);
-    auto center = target;
-    if (scene && scene->hips >= 0) {
-        auto motion = scene->nodes[scene->hips].world.column(3).toVector3D() - clipOrigin;
-        center += QVector3D(motion.x(), 0, motion.z());
-    }
-    cam.lookAt(center + distance * direction, center, {0, 1, 0});
-    auto vp = proj * cam;
+    auto vp = cameraMatrix();
     drawGrid(vp);
     if (scene) {
-        program.bind();
-        program.setUniformValue("vp", vp);
-        program.setUniformValue("bones", 1);
-        program.setUniformValue("diffuse", 0);
-        for (size_t i = 0; i < meshes.size(); ++i) {
-            auto &p = scene->parts[i];
-            program.setUniformValue("model", scene->nodes[p.node].world);
-            bool skinned = p.skin >= 0 && p.skin < int(scene->skins.size());
-            program.setUniformValue("skinned", skinned);
-            if (skinned) {
-                auto &skin = scene->skins[p.skin];
-                std::vector<float> palette;
-                palette.reserve(skin.joints.size() * 16);
-                for (size_t j = 0; j < skin.joints.size(); ++j) {
-                    auto m = scene->nodes[skin.joints[j]].world * skin.inverseBind[j];
-                    palette.insert(palette.end(), m.constData(), m.constData() + 16);
-                }
-                glActiveTexture(GL_TEXTURE1);
-                glBindBuffer(GL_TEXTURE_BUFFER, jointsBuffer);
-                glBufferData(GL_TEXTURE_BUFFER, palette.size() * sizeof(float), palette.data(),
-                             GL_STREAM_DRAW);
-                glBindTexture(GL_TEXTURE_BUFFER, jointsTexture);
-                glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, jointsBuffer);
+        renderMeshes(program, vp);
+        if (editingMask && meshMask && !selectedBones.isEmpty()) {
+            prepareMaskBuffer();
+            if (maskBuffer->isValid()) {
+                maskBuffer->bind();
+                glClearColor(0, 0, 0, 0);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                renderMeshes(program, vp, true);
+                glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+                glDisable(GL_DEPTH_TEST);
+                outlineProgram.bind();
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, maskBuffer->texture());
+                outlineProgram.setUniformValue("mask", 0);
+                outlineProgram.setUniformValue("pixel", QVector2D(1.f / width(), 1.f / height()));
+                glBindVertexArray(lineVao);
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+                glBindVertexArray(0);
+                outlineProgram.release();
             }
-            glActiveTexture(GL_TEXTURE0);
-            bool texture = p.image >= 0 && p.image < int(textures.size());
-            program.setUniformValue("textured", texture);
-            program.setUniformValue("factor", p.color);
-            if (texture)
-                glBindTexture(GL_TEXTURE_2D, textures[p.image]);
-            glBindVertexArray(meshes[i].vao);
-            glDrawElements(GL_TRIANGLES, p.indices.size(), GL_UNSIGNED_INT, nullptr);
         }
-        glBindVertexArray(0);
-        program.release();
-        if (bones) {
+        if (bones && !editingMask) {
             std::vector<QVector3D> segments;
             for (auto &skin : scene->skins)
                 for (int j : skin.joints) {
@@ -359,11 +401,94 @@ void View::paintGL() {
     }
     glDisable(GL_DEPTH_TEST);
 }
+void View::prepareMaskBuffer() {
+    QSize size(qRound(width() * devicePixelRatioF()), qRound(height() * devicePixelRatioF()));
+    if (!maskBuffer || maskBuffer->size() != size)
+        maskBuffer = std::make_unique<QOpenGLFramebufferObject>(size, QOpenGLFramebufferObject::Depth);
+}
+void View::renderMeshes(QOpenGLShaderProgram &shader, const QMatrix4x4 &vp, bool maskOnly) {
+    shader.bind();
+    if (&shader == &program)
+        shader.setUniformValue("maskOnly", maskOnly);
+    shader.setUniformValue("vp", vp);
+    shader.setUniformValue("bones", 1);
+    shader.setUniformValue("diffuse", 0);
+    for (size_t i = 0; i < meshes.size(); ++i) {
+        auto &p = scene->parts[i];
+        shader.setUniformValue("model", scene->nodes[p.node].world);
+        bool skinned = p.skin >= 0 && p.skin < int(scene->skins.size());
+        shader.setUniformValue("skinned", skinned);
+        if (skinned) {
+            auto &skin = scene->skins[p.skin];
+            std::vector<float> palette;
+            palette.reserve(skin.joints.size() * 20);
+            for (size_t j = 0; j < skin.joints.size(); ++j) {
+                auto m = scene->nodes[skin.joints[j]].world * skin.inverseBind[j];
+                palette.insert(palette.end(), m.constData(), m.constData() + 16);
+                palette.insert(palette.end(),
+                               {float(skin.joints[j]),
+                                editingMask && meshMask && selectedBones.contains(skin.joints[j]) ? 1.f : 0.f,
+                                0, 0});
+            }
+            glActiveTexture(GL_TEXTURE1);
+            glBindBuffer(GL_TEXTURE_BUFFER, jointsBuffer);
+            glBufferData(GL_TEXTURE_BUFFER, palette.size() * sizeof(float), palette.data(), GL_STREAM_DRAW);
+            glBindTexture(GL_TEXTURE_BUFFER, jointsTexture);
+            glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, jointsBuffer);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        bool texture = p.image >= 0 && p.image < int(textures.size());
+        shader.setUniformValue("textured", texture);
+        shader.setUniformValue("factor", p.color);
+        if (texture)
+            glBindTexture(GL_TEXTURE_2D, textures[p.image]);
+        glBindVertexArray(meshes[i].vao);
+        glDrawElements(GL_TRIANGLES, p.indices.size(), GL_UNSIGNED_INT, nullptr);
+    }
+    glBindVertexArray(0);
+    shader.release();
+}
+QMatrix4x4 View::cameraMatrix() const {
+    QMatrix4x4 proj, cam;
+    proj.perspective(42, float(width()) / std::max(1, height()),
+                     std::max(extent * 0.00001f, distance * 0.001f), distance + extent * 60);
+    auto direction = back(yaw, pitch);
+    auto center = target;
+    if (scene && scene->hips >= 0) {
+        auto motion = scene->nodes[scene->hips].world.column(3).toVector3D() - clipOrigin;
+        center += QVector3D(motion.x(), 0, motion.z());
+    }
+    cam.lookAt(center + distance * direction, center, {0, 1, 0});
+    return proj * cam;
+}
+void View::setPreview(const Clip &clip, double time) {
+    scene->evaluate(&clip, time);
+    refreshMask();
+}
+void View::refreshMask() {
+    overlay->update();
+    update();
+}
 void View::mousePressEvent(QMouseEvent *e) {
     previous = e->position();
     setFocus();
+    if (editingMask && picked && e->button() == Qt::LeftButton && !(e->modifiers() & Qt::AltModifier)) {
+        draggingMask = true;
+        stroke = {previous};
+        if (drawing)
+            drawing(true);
+        overlay->update();
+    }
 }
 void View::mouseMoveEvent(QMouseEvent *e) {
+    if (draggingMask) {
+        if (selectionTool == SelectionTool::Lasso || stroke.size() == 1)
+            stroke << e->position();
+        else
+            stroke.last() = e->position();
+        overlay->update();
+        return;
+    }
     auto delta = e->position() - previous;
     previous = e->position();
     if (!(e->buttons() & (Qt::MiddleButton | Qt::LeftButton)))
@@ -377,10 +502,13 @@ void View::mouseMoveEvent(QMouseEvent *e) {
         pitch = std::clamp(pitch + float(delta.y()) * 0.4f, -89.f, 89.f);
         overlay->update();
     }
-    update();
+    refreshMask();
 }
 void View::wheelEvent(QWheelEvent *e) {
+    if (draggingMask)
+        return;
     distance = std::clamp(distance * float(std::pow(1.2, -e->angleDelta().y() / 120.)), extent * 0.01f,
                           extent * 1000);
     update();
+    overlay->update();
 }

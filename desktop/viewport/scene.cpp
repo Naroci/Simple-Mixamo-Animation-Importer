@@ -116,7 +116,8 @@ Scene Scene::read(const QString &path) {
     for (int i = 0; i < nodes.size(); ++i) {
         auto ob = nodes[i].toObject();
         auto &n = s.nodes[i];
-        auto name = ob["name"].toString().section(':', -1);
+        n.name = ob["name"].toString();
+        auto name = n.name.section(':', -1);
         if (name.compare("Hips", Qt::CaseInsensitive) == 0 ||
             name.compare("mixamorigHips", Qt::CaseInsensitive) == 0)
             s.hips = i;
@@ -296,13 +297,16 @@ QVector4D Channel::sample(float t) const {
     return a * (1 - f) + b * f;
 }
 void Scene::evaluate(int clip, float seconds) {
+    evaluate(clip >= 0 && clip < int(clips.size()) ? &clips[clip] : nullptr, seconds);
+}
+void Scene::evaluate(const Clip *clip, float seconds) {
     std::vector<Pose> pose;
     pose.reserve(nodes.size());
     for (auto &n : nodes)
         pose.push_back(n.rest);
-    if (clip >= 0 && clip < int(clips.size())) {
-        for (auto &c : clips[clip].channels) {
-            auto v = c.sample(seconds + clips[clip].start);
+    if (clip) {
+        for (auto &c : clip->channels) {
+            auto v = c.sample(seconds + clip->start);
             if (c.path == Property::Rotation)
                 pose[c.node].rotation = quaternion(v).normalized();
             else if (c.path == Property::Scale)

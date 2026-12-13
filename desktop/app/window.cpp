@@ -1,5 +1,6 @@
 #include "window.h"
 #include "icons.h"
+#include "combine_panel.h"
 #include "view.h"
 #include "timeline.h"
 #include <QtWidgets>
@@ -81,6 +82,7 @@ Window::Window() {
         if (!p.isEmpty())
             openModel(p);
     });
+    openButton = open;
     open->setIcon(lineIcon(Icon::Open));
     open->setShortcut(QKeySequence::Open);
     addButton = button("Add Animations…", "Add animations", bar, [this] { chooseAdd(); });
@@ -126,8 +128,53 @@ Window::Window() {
         b->setIconSize({18, 18});
         b->setFixedSize(34, 32);
     }
+    navigationTools = tools;
     tools->move(10, 10);
     tools->adjustSize();
+    maskTools = new QWidget(view);
+    auto *selectionBar = new QHBoxLayout(maskTools);
+    selectionBar->setContentsMargins(0, 0, 0, 0);
+    selectionBar->setSpacing(3);
+    auto addToggle = [&](QButtonGroup *group, QString label, QString tip, auto fn) {
+        auto *b = button(label, tip, selectionBar, fn);
+        b->setCheckable(true);
+        group->addButton(b);
+        return b;
+    };
+    auto *toolsGroup = new QButtonGroup(maskTools);
+    auto *point = addToggle(toolsGroup, "", "Pick one bone", [this] {
+        view->selectionTool = View::SelectionTool::Point;
+        updateMask();
+    });
+    point->setIcon(lineIcon(Icon::Orbit));
+    auto *displayGroup = new QButtonGroup(maskTools);
+    auto setDisplay = [this](bool mesh) {
+        view->meshMask = mesh;
+        QSettings().setValue("combine/meshMask", mesh);
+        updateMask();
+    };
+    auto *mesh =
+        addToggle(displayGroup, "Mesh", "Select on the visible mesh", [setDisplay] { setDisplay(true); });
+    auto *bones =
+        addToggle(displayGroup, "Bones", "Select bones on the skeleton", [setDisplay] { setDisplay(false); });
+    view->meshMask = QSettings().value("combine/meshMask", true).toBool();
+    (view->meshMask ? mesh : bones)->setChecked(true);
+    selectionBar->addSpacing(7);
+    auto *box = addToggle(toolsGroup, "Box", "Box selection", [this] {
+        view->selectionTool = View::SelectionTool::Box;
+        updateMask();
+    });
+    auto *lasso = addToggle(toolsGroup, "Lasso", "Freehand lasso selection", [this] {
+        view->selectionTool = View::SelectionTool::Lasso;
+        updateMask();
+    });
+    box->setIcon(lineIcon(Icon::Box));
+    lasso->setIcon(lineIcon(Icon::Lasso));
+    view->selectionTool = View::SelectionTool::Lasso;
+    lasso->setChecked(true);
+    maskTools->adjustSize();
+    maskTools->move(10, 10);
+    maskTools->hide();
     auto *panel = new QFrame;
     panel->setObjectName("panel");
     auto *side = new QVBoxLayout(panel);
@@ -139,6 +186,7 @@ Window::Window() {
     search->setClearButtonEnabled(true);
     side->addWidget(search);
     list = new QListWidget;
+    list->setObjectName("characterClips");
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     side->addWidget(list, 1);
     auto *actions = new QHBoxLayout;
@@ -179,7 +227,21 @@ Window::Window() {
     deleteButton->setShortcut(QKeySequence::Delete);
     renameButton->setIcon(lineIcon(Icon::Rename));
     deleteButton->setIcon(lineIcon(Icon::Delete));
-    split->addWidget(panel);
+    combineButton = button("Combine Clips…", "Combine clips", side, [this] { beginCombination(); });
+    sidePages = new QStackedWidget;
+    sidePages->addWidget(panel);
+    composer = new CombinePanel;
+    sidePages->addWidget(composer);
+    split->addWidget(sidePages);
+    composer->changed = [this] { updateCombination(); };
+    composer->renamed = [this] {
+        combined.name = composer->clipName();
+        timeline->name = combined.name;
+        timeline->update();
+    };
+    composer->activeChanged = [this] { updateMask(); };
+    composer->cancel = [this] { leaveCombination(); };
+    composer->create = [this] { createCombination(); };
     split->setStretchFactor(0, 4);
     split->setStretchFactor(1, 1);
     split->setSizes({920, 300});
@@ -245,6 +307,7 @@ Window::Window() {
     for (auto [act, key] : {std::pair(history.createUndoAction(this), QKeySequence::Undo),
                             std::pair(history.createRedoAction(this), QKeySequence::Redo)}) {
         act->setShortcut(key);
+        historyActions.append(act);
         addAction(act);
         list->addAction(act);
     }
@@ -274,9 +337,11 @@ void Window::updateButtons() {
                         ? QString()
                         : QFileInfo(source).fileName() + (history.isClean() ? "" : " *") + " — ") +
                    "SimpleAnimImport");
-    addButton->setEnabled(loaded);
-    saveButton->setEnabled(loaded);
-    exportButton->setEnabled(loaded);
+    openButton->setEnabled(!composing);
+    combineButton->setEnabled(loaded && current >= 0);
+    addButton->setEnabled(loaded && !composing);
+    saveButton->setEnabled(loaded && !composing);
+    exportButton->setEnabled(loaded && !composing);
     int selected = 0;
     for (auto *i : list->selectedItems())
         if (!i->isHidden())
@@ -288,7 +353,10 @@ void Window::updateButtons() {
 void Window::seek(double t) {
     timeline->seconds = std::clamp(t, 0., timeline->duration);
     timeline->update();
-    view->setPose(current, timeline->seconds);
+    if (composing)
+        view->setPreview(combined, timeline->seconds);
+    else
+        view->setPose(current, timeline->seconds);
     clockLabel->setText(
         QString("%1 s / %2 s").arg(timeline->seconds, 0, 'f', 2).arg(timeline->duration, 0, 'f', 2));
 }
@@ -353,12 +421,12 @@ bool Window::discard() {
     return choice == QMessageBox::Discard || (choice == QMessageBox::Save && save(false));
 }
 void Window::keyPressEvent(QKeyEvent *event) {
-    if (!busy && event->matches(QKeySequence::Undo)) {
+    if (!composing && !busy && event->matches(QKeySequence::Undo)) {
         history.undo();
         event->accept();
         return;
     }
-    if (!busy && event->matches(QKeySequence::Redo)) {
+    if (!composing && !busy && event->matches(QKeySequence::Redo)) {
         history.redo();
         event->accept();
         return;
@@ -366,6 +434,14 @@ void Window::keyPressEvent(QKeyEvent *event) {
     QMainWindow::keyPressEvent(event);
 }
 void Window::closeEvent(QCloseEvent *e) {
+    if (composing && !busy) {
+        if (QMessageBox::question(this, "Combine Clips", "Discard this combination and close?",
+                                  QMessageBox::Discard | QMessageBox::Cancel) != QMessageBox::Discard) {
+            e->ignore();
+            return;
+        }
+        leaveCombination();
+    }
     if (busy || !discard())
         e->ignore();
     else
@@ -421,7 +497,7 @@ QJsonObject Window::job(QJsonObject req, const QString &label) {
     return ob;
 }
 void Window::openModel(QString path) {
-    if (busy || !discard())
+    if (composing || busy || !discard())
         return;
     QScopedValueRollback guard(busy, true);
     play(false);
@@ -714,7 +790,7 @@ bool Window::save(bool exporting) {
     }
 }
 void Window::dragEnterEvent(QDragEnterEvent *e) {
-    if (!busy && e->mimeData()->hasUrls())
+    if (!composing && !busy && e->mimeData()->hasUrls())
         e->acceptProposedAction();
 }
 void Window::dropEvent(QDropEvent *e) {
@@ -722,7 +798,7 @@ void Window::dropEvent(QDropEvent *e) {
     for (auto &u : e->mimeData()->urls())
         if (u.isLocalFile())
             paths << u.toLocalFile();
-    if (paths.isEmpty() || busy)
+    if (paths.isEmpty() || composing || busy)
         return;
     if (!scene) {
         openModel(paths.takeFirst());

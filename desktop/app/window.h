@@ -15,6 +15,9 @@ class QCheckBox;
 class QLabel;
 class View;
 class Timeline;
+class CombinePanel;
+class QStackedWidget;
+class QAction;
 struct Entry {
     int index;
     QString name;
@@ -31,6 +34,11 @@ class Window : public QMainWindow {
     void keyPressEvent(QKeyEvent *) override;
 
   private:
+    void beginCombination();
+    void leaveCombination();
+    void updateCombination();
+    void updateMask();
+    void createCombination();
     void add(QStringList paths);
     void chooseAdd();
     bool save(bool exporting);
@@ -51,6 +59,16 @@ class Window : public QMainWindow {
     std::vector<Entry> entries;
     QUndoStack history;
     View *view;
+    CombinePanel *composer;
+    QStackedWidget *sidePages;
+    QWidget *navigationTools, *maskTools;
+    QPushButton *combineButton, *openButton;
+    QList<QAction *> historyActions;
+    QList<int> normalPaneSizes;
+    bool composing = false, resumeAfterPick = false, wasPlaying = false;
+    int originalClip = -1;
+    double originalTime = 0;
+    Clip combined;
     Timeline *timeline;
     QListWidget *list;
     QLineEdit *search;

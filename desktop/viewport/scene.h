@@ -6,6 +6,7 @@
 #include <QVector2D>
 #include <QVector4D>
 #include <QString>
+#include <QSet>
 #include <vector>
 
 struct Pose {
@@ -13,6 +14,7 @@ struct Pose {
     QQuaternion rotation;
 };
 struct Node {
+    QString name;
     Pose rest;
     QMatrix4x4 local, world;
     bool matrix = false;
@@ -47,6 +49,15 @@ struct Clip {
     float duration = 0, start = 0, frameStep = 1.f / 30.f;
     std::vector<Channel> channels;
 };
+struct MotionLayer {
+    int clip;
+    QSet<int> joints;
+};
+Clip combineClips(const std::vector<Clip> &clips, int base, const std::vector<MotionLayer> &layers);
+class QJsonArray;
+class QIODevice;
+QJsonArray writeClipTracks(QIODevice &output, const Clip &clip);
+
 class Scene {
   public:
     static Scene read(const QString &file);
@@ -54,6 +65,7 @@ class Scene {
     QVector3D facing;
     void measure();
     void evaluate(int clip, float seconds);
+    void evaluate(const Clip *clip, float seconds);
     std::vector<Node> nodes;
     std::vector<int> order;
     std::vector<Skin> skins;

@@ -4,6 +4,9 @@
 #include <QOpenGLShaderProgram>
 #include <QOpenGLWidget>
 #include <memory>
+#include <QOpenGLFramebufferObject>
+#include <QPolygonF>
+#include <functional>
 
 class View : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
   public:
@@ -13,30 +16,62 @@ class View : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
     void setPose(int index, double seconds);
     void frame();
     void changeClip(int index);
+    void changeClip(const Clip *clip);
+    enum class SelectionTool { Point, Box, Lasso };
+    SelectionTool selectionTool = SelectionTool::Point;
+    bool editingMask = false, meshMask = true;
+    QSet<int> selectedBones;
+    std::function<void(QSet<int>, Qt::KeyboardModifiers, bool)> picked;
+    std::function<void(bool)> drawing;
+    void refreshMask();
+    void setPreview(const Clip &clip, double time);
+    struct JointLine {
+        int joint;
+        QLineF line;
+        float depth;
+    };
+    std::vector<JointLine> projectedBones() const;
     bool bones = false, panTool = false;
 
   protected:
+    bool event(QEvent *) override;
     void initializeGL() override;
     void paintGL() override;
     void resizeEvent(QResizeEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
     void wheelEvent(QWheelEvent *) override;
-    void mouseDoubleClickEvent(QMouseEvent *) override { frame(); }
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
+    void mouseDoubleClickEvent(QMouseEvent *) override {
+        if (!editingMask)
+            frame();
+    }
 
   private:
+    QMatrix4x4 cameraMatrix() const;
+    QPolygonF selectionShape() const;
+    QSet<int> meshHits(const QPolygonF &shape, bool point);
+    QSet<int> boneHits(const QPolygonF &shape, bool point) const;
+    void paintSelection(QPainter &painter);
+    void cancelGesture();
+    bool draggingMask = false;
+    QPolygonF stroke;
     QWidget *overlay;
     struct Mesh {
         GLuint vao = 0, vbo = 0, ibo = 0;
     };
     void clear();
     void upload();
+    void renderMeshes(QOpenGLShaderProgram &shader, const QMatrix4x4 &vp, bool maskOnly = false);
+    void prepareMaskBuffer();
+    std::unique_ptr<QOpenGLFramebufferObject> maskBuffer;
     void drawGrid(const QMatrix4x4 &vp);
     void drawLines(const std::vector<QVector3D> &points, const QMatrix4x4 &vp, QVector4D color);
     std::shared_ptr<Scene> scene;
     std::vector<Mesh> meshes;
     std::vector<GLuint> textures;
-    QOpenGLShaderProgram program, lines, floorProgram;
+    QOpenGLShaderProgram program, lines, floorProgram, pickProgram, outlineProgram;
     GLuint jointsBuffer = 0, jointsTexture = 0, lineVao = 0, lineVbo = 0;
     bool dirty = true, ready = false;
     float yaw = -26, pitch = 12, distance = 3, extent = 1, ground = 0;

@@ -6,6 +6,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
+import numpy as np
 import bpy
 from bpy_extras.io_utils import axis_conversion
 
@@ -135,6 +136,31 @@ def save(req, scratch):
     return {}
 
 
+def append_combination(req):
+    asset = Glb(req['base'])
+    channels, samplers = [], []
+    offset = 0
+    samples = np.fromfile(req['samples'], dtype='<f4')
+    for track in req['tracks']:
+        count = track['keys']
+        path, mode = track['path'], track['interpolation']
+        width = 4 if path == 'rotation' else 3
+        end = offset + count
+        times = samples[offset:end].reshape(count, 1)
+        input_index = asset.append(times, is_time=True)
+        size = count * width * (3 if mode == 'CUBICSPLINE' else 1)
+        values = samples[end:end+size].reshape(-1, width)
+        output_index = asset.append(values)
+        channels.append(dict(sampler=len(samplers), target=dict(node=track['node'], path=path)))
+        samplers.append(dict(input=input_index, output=output_index, interpolation=mode))
+        offset = end + size
+    if offset != len(samples) or not channels:
+        raise ValueError("Incomplete combined animation")
+    asset.doc.setdefault('animations', []).append(dict(name=req['name'], channels=channels, samplers=samplers))
+    asset.write(req['output'])
+    return {}
+
+
 def execute(req, scratch):
     if req['operation'] == 'open':
         asset = load(req['source'], scratch)
@@ -144,6 +170,8 @@ def execute(req, scratch):
         return {}
     if req['operation'] == 'add':
         return add(req, scratch)
+    if req['operation'] == 'combine':
+        return append_combination(req)
     if req['operation'] == 'save':
         return save(req, scratch)
     raise ValueError("Unknown operation")

@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
         modal.start(15);
         w.openModel(model);
         check(unexpected.isEmpty(), qPrintable(unexpected));
-        auto *list = w.findChild<QListWidget *>();
+        auto *list = w.findChild<QListWidget *>("characterClips");
         int count = list->count();
         check(count > 0, "Model clips missing");
         QMimeData mime;

@@ -1,6 +1,7 @@
 #include "icons.h"
 #include <QPainter>
 #include <QPixmap>
+#include <QPainterPath>
 
 QIcon lineIcon(Icon icon) {
     QPixmap pixmap(48, 48);
@@ -67,6 +68,19 @@ QIcon lineIcon(Icon icon) {
         path({{12, 7}, {12, 14}, {8, 21}});
         p.drawLine(12, 14, 16, 21);
         break;
+    case Icon::Box:
+        p.drawRoundedRect(3, 5, 18, 14, 1, 1);
+        break;
+    case Icon::Lasso: {
+        QPainterPath loop;
+        loop.moveTo(6, 18);
+        loop.cubicTo(-2, 11, 6, 1, 15, 3);
+        loop.cubicTo(26, 6, 21, 18, 10, 19);
+        loop.cubicTo(5, 20, 4, 17, 6, 16);
+        loop.cubicTo(9, 14, 11, 20, 6, 22);
+        p.drawPath(loop);
+        break;
+    }
     case Icon::Frame:
         path({{3, 9}, {3, 3}, {9, 3}});
         path({{15, 3}, {21, 3}, {21, 9}});
