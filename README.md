@@ -24,6 +24,17 @@ Pass a model filename to open it at launch. Keep the adjacent `io/` directory wi
 4. Use the search box, **Rename** or **Delete** to manage clips. Ctrl-click or Shift-click for multiple selections. Ctrl+Z and Redo apply to import, rename and delete. Both history actions are in the clip list's context menu.
 5. **Save** updates the opened model in its original format. **Export** writes a separate character with all or selected clips. Use the FBX profile for Unity or binary glTF for Godot. Each output is written to a temporary file and reopened to check clip names, durations and character data before replacing the destination.
 
+## Combine clips
+
+1. Select a base clip, such as a walk, then choose **Combine Clips**. The base sets the duration and supplies the movement of all unselected bones.
+2. Choose **Add Motion** and pick a second clip, such as a wave. With its row selected, draw around the waving arm on the character. The preview now shows the walk with that arm's movement. Each added clip plays one cycle over the duration of the base.
+3. Choose **Mesh** to select on the visible surface, or **Bones** to work directly on the skeleton. Both views edit the same selection. On the mesh, each covered surface point selects its strongest bone influence. The gold overlay and cyan outline show the area influenced by the selected bones.
+4. Drag a **Box** or draw a freehand **Lasso** to replace the active row's selection. Hold Shift to add or Ctrl to subtract. The single-bone tool toggles a bone with a click. **Include child bones** extends subsequent selections down the skeleton. Playback pauses while you draw. Esc cancels the gesture. Middle-drag or Alt-drag orbits the model so you can reach the other side.
+5. Repeat **Add Motion** for more clips. Each row has its own selection. Drag rows to change priority. If two rows select the same bone, the lower row supplies its motion. Use the × on a row to remove it.
+6. Enter a **Clip name** and choose **Create Clip**. The new clip appears in the library alongside its sources. You can preview, rename, delete, undo, save and export it like an imported clip.
+
+![A walk combined with three motion layers, with a freehand selection around the forearm](docs/combine-clips.png)
+
 ## Skeleton matching and format support
 
 The importer resolves Mixamo namespaces, checks joint ancestry, aligns the source and target rest-pose axes and scales translations using leg length. Optional unmapped bones are listed during import. Ambiguous or missing primary joints open **Match Skeleton**. Accepted mappings are reused for that source and target rig pair.
@@ -38,7 +49,9 @@ The desktop flow test opens a temporary copy, drops a clip onto the window, rena
 ./build/viewer_flow /path/to/WElf_Female_Default.glb /path/to/walking.fbx
 ```
 
-To register this test with CTest, set `SIMPLEANIM_TEST_MODEL` and `SIMPLEANIM_TEST_CLIP` to the sample paths when configuring CMake. The batch regression uses the supplied TalesOfTeha character directory, the Female Basic Locomotion Pack and a temporary output directory.
+To register this test with CTest, set `SIMPLEANIM_TEST_MODEL` and `SIMPLEANIM_TEST_CLIP` to the sample paths when configuring CMake. The combination test always checks curve timing, layer priority and visible-surface picking. Set `SIMPLEANIM_TEST_COMBINATION` to a multi-clip Mixamo GLB to exercise selection, clip creation, save, undo and reopening through the UI. The full UI test uses a humanoid with a right hand, finger bones and at least three skeletal clips. Run `ctest --test-dir build --output-on-failure` in a graphical desktop session.
+
+The batch regression uses the supplied TalesOfTeha character directory, the Female Basic Locomotion Pack and a temporary output directory.
 
 ```sh
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
