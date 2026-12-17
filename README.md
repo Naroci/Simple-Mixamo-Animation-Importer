@@ -1,6 +1,6 @@
 # SimpleAnimImport
 
-Open a skinned Mixamo character, preview its existing clips and add animations from other FBX or GLB files. The character keeps its mesh, skeleton and skin weights. Motion-only downloads and downloads with their own character can both supply clips.
+Open a skinned Mixamo character, preview its existing clips and add animations from other FBX, GLB or glTF files. The character keeps its mesh, skeleton and skin weights. Motion-only downloads and downloads with their own character can both supply clips.
 
 ![Textured character preview with Walk selected](docs/viewer.png)
 
@@ -16,10 +16,54 @@ cmake --build build
 
 Pass a model filename to open it at launch. Keep the adjacent `io/` directory with the executable. A local install is also available with `cmake --install build --prefix /your/install/path`.
 
+## One window, four workspaces
+
+The toolbar contains recent models, file operations, undo, redo, the current file and the view switch. An asterisk marks unsaved changes. On narrow windows, hover over the icons for their labels. The file picker remembers folders and lists local places and mounted devices.
+
+Use **Clips**, **Animation Editor**, **Transfer Motion** or **In Place** below the toolbar. Each workspace uses the open model. Create a clip to add it to the library, then save or export from **Clips**. Cancelling a draft leaves the library unchanged.
+
+Choose **Quad View** or press Ctrl+Alt+Q for Top, Perspective, Front and Right. The three orthographic cameras use world axes. Panning and zooming in one of them updates the other two. All four panes share the pose and selection. The viewer, clip combination, pose editor and In Place support Quad View. Transfer Motion has a dedicated source and target pair.
+
+![Four projections in the main window](docs/quad-view.png)
+
+## Keep a walk, run or jump in place
+
+1. Select a clip, then choose **In Place**. The automatic motion source prefers the hips. Use the dropdown to choose a different joint or the armature.
+2. **Lock position** holds the selected world coordinates at their first-frame values. The default X and Z locks retain vertical movement, including a jump. Enable **Y · Height** to hold the height too. **Remove travel** subtracts the linear displacement from start to end while preserving sway and other movement within the cycle.
+3. Scrub or play. Hold **Hold to compare** to see the original with the camera fixed. Enter a name and choose **Create Clip**. The copy stores the corrected translation in the animation data, so it also plays in place after export.
+
+![World axis choices with the original clip available for comparison](docs/in-place.png)
+
+## Author and correct animation
+
+- **Animation Editor** opens the selected clip as a copy or starts a blank animation on a character without clips. **New Animation** in the library also offers a rest pose, the current frame, a clip copy or a correction layer.
+- Pick bones or click on the mesh. Box and lasso support Shift to add and Ctrl to subtract. Press F to frame the selection. Orbit with Alt-drag or middle-drag. Shift-middle-drag pans.
+- Choose Move (G), Rotate (R) or Scale (S) and drag a handle. Use X, Y or Z during a drag to constrain the axis and Esc to cancel. Moving a wrist or ankle can solve the two parent joints. **Bend** sets the pole angle for the next move. **Direct offset** translates the bone itself.
+- Choose **Add Track** or the plus symbol on a parent row. Select Position, Rotation or Scale to edit that property in the inspector or the timeline footer. Press I to insert a key, or enable **Auto Key**. When using IK, select the bone row to key all pending changes together.
+- Double-click a child track to insert a key. Drag a parent diamond to move its keys together. Shift-click to select several keys. Use Ctrl+C, Ctrl+V, Ctrl+D and Delete for key editing. The interpolation menu offers linear and stepped playback. **Match First Pose** keys the initial pose at the end.
+- **New Animation → Correct selected clip** keeps the source running under sparse offset keys. The first correction sets neutral boundaries at the start and end. Add neutral keys around a shorter correction interval as needed. Only affected channels are resampled. **Create Clip** publishes a separate copy.
+
+![Property tracks and pose controls in all four projections](docs/animation-editor.png)
+
+## Transfer motion across skeletons
+
+1. Open the target, then choose **Transfer Motion** and open or drop a source with clips. **Add Parts** includes rigid meshes from a separate file. Use **Set reference pose** for source and target times, an external reference, motion scale, shoulder travel or per-node offsets.
+2. Select a profile and run **Auto Match**. Review the source and target together. Select a row or click a source bone, then pick a target bone or rigid mesh. The target list is searchable. Manual assignments lock automatically. Set a row to **Skip** to free a receiver. Extra target bones follow their parents. World-space evaluation includes intermediate source joints.
+3. **Live Preview** reevaluates the target at the current source time. Hold **Show original** for comparison. A reach warning jumps to the peak residual of its interval. Save the mapping as JSON for reuse with the same rigs and parts. Inspect contact and finger placement before creating clips, especially after a hand swap.
+4. **Review Clips** lets you select and rename takes. **Create Clips** adds them together. Undo also removes parts added by that transfer. The output uses local curves on the target skeleton and rigid nodes. It does not require the source skeleton at runtime.
+
+### First-person example
+
+From the supplied weapon directory, open `first_person_armsglb/scene.gltf` and choose `usp/usp_test.glb` as the motion source. **P8 + reference** appears when the companion files are available. It takes geometry from `p8/P8_Base_Weapon_w.glb` and calibration from `tests/Arns_PreEdited_1.glb`. The reference pairs `Idle_Unsil` with the first frame of `Shoot_1`. The hand swap and mirrored motion are specific to these assets. Check the grip, confirm both hand roles and review the four preselected clips. The hold is static. Use `Shoot.1_Unsil` to check the slide and `Reload_Unsil` to check the magazine.
+
+![Paired source and target previews with the calibrated grip](docs/transfer-motion.png)
+
+The arm screenshots show a posed adaptation of [First Person arms](https://sketchfab.com/3d-models/first-person-arms-e3c42c05b22944e5839deb8e003f0987) by [DJMaesen](https://sketchfab.com/bumstrum), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Add and manage clips
 
-1. Choose **Open Model** and select a skinned FBX or self-contained GLB. The clip list shows the animations already in the file.
-2. Choose **Add Animations** for one or more files, or drop files or a whole folder into the open model. Folder imports include FBX and GLB files in subfolders. Review the proposed names and uncheck any takes you want to skip. Generic Mixamo take names default to the source filename.
+1. Choose **Open Model** and select a skinned FBX, self-contained GLB or glTF. External glTF buffers and textures must be inside the model folder. Saving glTF embeds these resources in the file. The clip list shows the animations already in the file.
+2. Choose **Add Animations** for one or more files, or drop files or a whole folder into the open model. Folder imports include FBX, GLB and glTF files in subfolders. Review the proposed names and uncheck any takes you want to skip. Generic Mixamo take names default to the source filename.
 3. Click a clip to play it. Drag the playhead, step between frames, adjust playback speed or toggle **Loop**. Orbit by dragging, pan with Shift-drag and zoom with the wheel. **F** frames the current pose. The skeleton button overlays the bones. The camera follows horizontal hip motion during playback.
 4. Use the search box, **Rename** or **Delete** to manage clips. Ctrl-click or Shift-click for multiple selections. Ctrl+Z and Redo apply to import, rename and delete. Both history actions are in the clip list's context menu.
 5. **Save** updates the opened model in its original format. **Export** writes a separate character with all or selected clips. Use the FBX profile for Unity or binary glTF for Godot. Each output is written to a temporary file and reopened to check clip names, durations and character data before replacing the destination.
@@ -62,3 +106,7 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
 For a Godot engine check, copy Bot.glb, Bot.fbx, Elf.glb and Dwarf.glb from the test output and `tests/engines/check_godot.gd` into an empty Godot project. Run `godot --headless --import` and then `godot --headless --script res://check_godot.gd` from that project. The script samples the imported animations and checks foot movement.
 
 For the Unity Editor check, copy Bot.fbx into a disposable project's Assets folder and `tests/engines/VerifyCharacter.cs` into Assets/Editor. Run the editor with `-batchmode -nographics -projectPath /path/to/project -executeMethod VerifyCharacter.Run -logFile -`. The check samples Walk and Run on the imported Generic rig. Local verification covered Blender 5.0.1 and Godot 4.7.2. The Unity Editor check requires an installed editor.
+
+Set `SIMPLEANIM_TEST_WEAPONS` to the local weapon directory to register the integrated editor and transfer test. The standalone `motion_math` test covers unequal joint counts, correction layers and in-place motion under a rotated and scaled parent. The viewer test also reopens an exported in-place clip and samples its hip position and height.
+
+For the first-person engine check, export the four default clips as `rig.glb` and `export.fbx`. Put both files and `tests/engines/check_transfer.gd` into an empty Godot project. Run `godot --headless --import`, then `godot --headless --script res://check_transfer.gd`. The script samples wrist motion and measures the slide and magazine relative to the body. Godot converts the period in `Shoot.1_Unsil` to an underscore on import.
