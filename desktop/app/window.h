@@ -68,6 +68,8 @@ class Window : public QMainWindow {
     CombinePanel *composer;
     QStackedWidget *sidePages;
     QWidget *recentButton;
+    QLabel *fileLabel;
+    QPushButton *undoButton, *redoButton;
     QWidget *navigationTools, *maskTools;
     QPushButton *combineButton, *openButton;
     QList<QAction *> historyActions;

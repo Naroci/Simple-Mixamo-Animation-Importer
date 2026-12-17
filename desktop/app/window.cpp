@@ -15,6 +15,85 @@
 #include <functional>
 
 namespace {
+// A single edge-to-edge action strip, following the SimpleCut window layout.
+class FileBar final : public QWidget {
+  public:
+    FileBar() {
+        setObjectName("fileBar");
+        setFixedHeight(63);
+        row = new QHBoxLayout(this);
+        row->setContentsMargins(10, 0, 14, 1);
+        row->setSpacing(0);
+        row->setSizeConstraint(QLayout::SetNoConstraint);
+        setAttribute(Qt::WA_StyledBackground);
+    }
+    void separator() {
+        auto *rule = new QWidget;
+        rule->setObjectName("separator");
+        rule->setFixedSize(1, 28);
+        row->addSpacing(5);
+        row->addWidget(rule);
+        row->addSpacing(5);
+    }
+    void prepare(QLabel *label) {
+        file = label;
+        for (auto *b : findChildren<QPushButton *>(QString(), Qt::FindDirectChildrenOnly)) {
+            b->setIconSize({22, 22});
+            b->setFixedHeight(62);
+            if (b->text().isEmpty())
+                b->setFixedWidth(48);
+            else
+                labels.insert(b, b->text());
+        }
+        adapt();
+    }
+    QHBoxLayout *row;
+
+  protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        adapt();
+    }
+
+  private:
+    QLabel *file = nullptr;
+    QMap<QPushButton *, QString> labels;
+    void adapt() {
+        if (!file)
+            return;
+        // Reserve room for the current filename before hiding action labels.
+        int wide = 430;
+        for (auto [button, label] : labels.asKeyValueRange())
+            wide += button->fontMetrics().horizontalAdvance(label) + 50;
+        for (auto [button, label] : labels.asKeyValueRange()) {
+            const bool hide = width() < wide && (!button->isCheckable() || width() < 850);
+            auto text = hide ? QString() : "  " + label;
+            if (button->text() != text) {
+                const auto key = button->shortcut();
+                button->setText(text);
+                button->setShortcut(key);
+            }
+            button->setFixedWidth(hide ? 48 : button->fontMetrics().horizontalAdvance(label) + 55);
+        }
+    }
+};
+class FileLabel final : public QLabel {
+  public:
+    FileLabel() {
+        setObjectName("currentModel");
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        setTextFormat(Qt::PlainText);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setPen(QColor("#c5cbd4"));
+        auto area = rect().adjusted(12, 0, -12, 0);
+        p.drawText(area, Qt::AlignLeft | Qt::AlignVCenter,
+                   fontMetrics().elidedText(text(), Qt::ElideMiddle, area.width()));
+    }
+};
 class Change : public QUndoCommand {
   public:
     Change(QString label, std::function<void()> apply, std::function<void()> restore)
@@ -71,6 +150,18 @@ Window::Window() {
     QFrame#panel {border:1px solid #424751;border-radius:7px;background:#20232a;}
     QSplitter::handle {background:#16191d;width:5px;}
     QHeaderView::section {background:#272c34;color:#d9e1ed;padding:5px;}
+    QWidget#fileBar {background:#2a2b2d;border-bottom:1px solid #64666a;}
+    QWidget#fileBar > QWidget#separator {background:#62656a;}
+    QWidget#fileBar > QLabel {background:transparent;font-size:15px;}
+    QWidget#fileBar > QAbstractButton {
+        background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0;
+        padding:3px 0 0 0;font-size:15px;
+    }
+    QWidget#fileBar > QAbstractButton:enabled:hover {background:#3b3e44;}
+    QWidget#fileBar > QAbstractButton:focus {border-bottom-color:#74889b;}
+    QWidget#fileBar > QAbstractButton:checked {background:#233f59;border-bottom-color:#55adff;}
+    QWidget#fileBar > QAbstractButton:pressed {background:#2b506e;}
+    QWidget#fileBar > QToolButton::menu-indicator {image:none;width:0;}
     QToolTip {background:#262b32;color:white;border:1px solid #67707d;}
     )");
     auto *center = new QWidget;
@@ -78,8 +169,9 @@ Window::Window() {
     auto *outer = new QVBoxLayout(center);
     outer->setContentsMargins(8, 7, 8, 6);
     outer->setSpacing(7);
-    auto *bar = new QHBoxLayout;
-    outer->addLayout(bar);
+    auto *strip = new FileBar;
+    setMenuWidget(strip);
+    auto *bar = strip->row;
     auto *recent = new QToolButton;
     recent->setObjectName("recentModels");
     recent->setIcon(lineIcon(Icon::Clock));
@@ -93,7 +185,8 @@ Window::Window() {
     menu->setToolTipsVisible(true);
     recent->setMenu(menu);
     bar->addWidget(recent);
-    recent->setFixedHeight(38);
+    recent->setFixedHeight(62);
+    strip->separator();
     recentButton = recent;
     connect(menu, &QMenu::aboutToShow, this, [this, menu] {
         menu->clear();
@@ -118,7 +211,7 @@ Window::Window() {
         if (entry->data().isValid())
             openModel(entry->data().toString());
     });
-    auto *open = button("Open Model…", "Open model", bar, [this] {
+    auto *open = button("Open Model", "Open model", bar, [this] {
         auto p = chooseFiles(this, "Open Model", QFileInfo(source).absolutePath()).value(0);
         if (!p.isEmpty())
             openModel(p);
@@ -126,23 +219,35 @@ Window::Window() {
     openButton = open;
     open->setIcon(lineIcon(Icon::Open));
     open->setShortcut(QKeySequence::Open);
-    addButton = button("Add Animations…", "Add animations", bar, [this] { chooseAdd(); });
+    addButton = button("Add Animations", "Add animations", bar, [this] { chooseAdd(); });
+    strip->separator();
     saveButton = button("Save", "Save in original format", bar, [this] { save(false); });
     saveButton->setIcon(lineIcon(Icon::Save));
     saveButton->setShortcut(QKeySequence::Save);
-    exportButton = button("Export…", "Export character", bar, [this] { save(true); });
+    exportButton = button("Export", "Export character", bar, [this] { save(true); });
     addButton->setIcon(lineIcon(Icon::Add));
     exportButton->setIcon(lineIcon(Icon::Export));
-    for (auto *b : {open, addButton, saveButton, exportButton}) {
-        b->setIconSize({20, 20});
-        b->setMinimumHeight(38);
-        b->setStyleSheet("font-size:12pt;padding:5px 14px;");
-    }
-    bar->addStretch();
+    strip->separator();
+    undoButton = button("", "Undo", bar, [this] {
+        if (!composing && !busy)
+            history.undo();
+    });
+    redoButton = button("", "Redo", bar, [this] {
+        if (!composing && !busy)
+            history.redo();
+    });
+    undoButton->setIcon(lineIcon(Icon::Undo));
+    redoButton->setIcon(lineIcon(Icon::Redo));
+    connect(&history, &QUndoStack::indexChanged, this, [this] { updateButtons(); });
+    strip->separator();
+    fileLabel = new FileLabel;
+    bar->addWidget(fileLabel, 1);
+    strip->separator();
     auto *split = new QSplitter;
     outer->addWidget(split, 1);
     auto *viewer = new ViewGrid;
     viewer->addControls(bar);
+    strip->prepare(fileLabel);
     view = viewer->main;
     split->addWidget(viewer);
     auto *tools = new QWidget(view);
@@ -395,6 +500,14 @@ void Window::updateButtons() {
                         ? QString()
                         : QFileInfo(source).fileName() + (history.isClean() ? "" : " *") + " — ") +
                    "SimpleAnimImport");
+    fileLabel->setText(QFileInfo(source).fileName() + (history.isClean() ? "" : "  *"));
+    fileLabel->setToolTip(QDir::toNativeSeparators(source));
+    undoButton->setEnabled(!composing && history.canUndo());
+    redoButton->setEnabled(!composing && history.canRedo());
+    undoButton->setToolTip("Undo " + history.undoText() + " (" + QKeySequence(QKeySequence::Undo).toString() +
+                           ")");
+    redoButton->setToolTip("Redo " + history.redoText() + " (" + QKeySequence(QKeySequence::Redo).toString() +
+                           ")");
     openButton->setEnabled(!composing);
     recentButton->setEnabled(!composing);
     transferButton->setEnabled(loaded && !composing);

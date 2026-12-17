@@ -12,6 +12,19 @@ QIcon lineIcon(Icon icon) {
     p.setPen(QPen(QColor("#e6ebf4"), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     auto path = [&](std::initializer_list<QPointF> points) { p.drawPolyline(QPolygonF(points)); };
     switch (icon) {
+    case Icon::Undo:
+    case Icon::Redo: {
+        if (icon == Icon::Redo) {
+            p.translate(24, 0);
+            p.scale(-1, 1);
+        }
+        path({{9, 3}, {2, 10}, {9, 17}});
+        QPainterPath curve;
+        curve.moveTo(2, 10);
+        curve.cubicTo(14, 10, 21, 8, 21, 21);
+        p.drawPath(curve);
+        break;
+    }
     case Icon::Clock:
         p.drawEllipse(QPointF(12, 12), 9, 9);
         path({{12, 6}, {12, 12}, {17, 15}});
@@ -124,5 +137,14 @@ QIcon lineIcon(Icon icon) {
         path({{9, 21}, {3, 21}, {3, 15}});
         break;
     }
-    return QIcon(pixmap);
+    p.end();
+    QIcon result(pixmap);
+    QPixmap disabled(pixmap.size());
+    disabled.fill(Qt::transparent);
+    QPainter dim(&disabled);
+    dim.setOpacity(.45);
+    dim.drawPixmap(0, 0, pixmap);
+    dim.end();
+    result.addPixmap(disabled, QIcon::Disabled);
+    return result;
 }

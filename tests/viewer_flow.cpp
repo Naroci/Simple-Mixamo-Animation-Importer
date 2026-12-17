@@ -83,6 +83,14 @@ int main(int argc, char **argv) {
                 }
             throw std::runtime_error("Control not found");
         };
+        auto *bar = w.findChild<QWidget *>("fileBar");
+        auto *label = w.findChild<QLabel *>("currentModel");
+        check(bar && bar->width() == w.width() && bar->height() == 63, "Toolbar is not full width");
+        check(label && label->text().endsWith("*"), "Missing filename or dirty marker");
+        click("Undo");
+        check(list->count() == count, "Toolbar undo failed");
+        click("Redo");
+        check(list->count() == count + 1, "Toolbar redo failed");
         click("Rename clip");
         check(list->currentItem()->text() == "Walk", "Rename failed");
         auto *view = w.findChild<QOpenGLWidget *>();
@@ -101,6 +109,24 @@ int main(int argc, char **argv) {
         click("Play or pause");
         if (argc > 3)
             check(w.grab().save(argv[3]), "Could not save screenshot");
+        w.resize(850, 720);
+        QTest::qWait(100);
+        check(w.width() == 850 && bar->width() == 850, "Cannot shrink toolbar");
+        for (auto *b : bar->findChildren<QAbstractButton *>(QString(), Qt::FindDirectChildrenOnly)) {
+            check(bar->rect().contains(b->geometry()), "Clipped action");
+            check(!b->icon().isNull() && !b->toolTip().isEmpty(), "Missing toolbar icon or tooltip");
+            if (b->accessibleName() == "Open model")
+                check(b->text().isEmpty() && b->shortcut() == QKeySequence::Open,
+                      "Compact mode lost the shortcut");
+        }
+        if (argc > 3)
+            w.grab().save(QString(argv[3]) + "-compact.png");
+        w.resize(1250, 810);
+        click("Quad View");
+        QTest::qWait(140);
+        if (argc > 3)
+            w.grab().save(QString(argv[3]) + "-quad.png");
+        click("Single");
         click("Export character");
         check(unexpected.isEmpty(), qPrintable(unexpected));
         auto subset = Scene::read(dir.filePath("selected.glb"));

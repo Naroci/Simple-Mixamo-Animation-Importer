@@ -16,6 +16,7 @@ void ViewGrid::addControls(QHBoxLayout *bar) {
         auto *b = new QPushButton(lineIcon(multi ? Icon::Quad : Icon::Box), name);
         b->setToolTip(multi ? "Top, Perspective, Front and Right views (Ctrl+Alt+Q)"
                             : "Single perspective view (Ctrl+Alt+Q)");
+        b->setAccessibleName(name);
         b->setCheckable(true);
         b->setChecked(!multi);
         group->addButton(b, multi ? 1 : 0);

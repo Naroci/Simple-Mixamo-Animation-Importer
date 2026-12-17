@@ -15,6 +15,8 @@ enum class Icon {
     Box,
     Lasso,
     Clock,
+    Undo,
+    Redo,
     Quad,
     Rotate,
     Scale,
