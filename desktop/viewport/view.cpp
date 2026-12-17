@@ -289,6 +289,13 @@ void View::frameJoint(int joint) {
                            4.f);
     refreshMask();
 }
+void View::frameArms() {
+    yaw = -70;
+    pitch = 9;
+    frame();
+    distance = extent * 1.15f;
+    refreshMask();
+}
 void View::frame() {
     if (scene) {
         scene->measure();
@@ -514,7 +521,8 @@ void View::refreshMask() {
 void View::mousePressEvent(QMouseEvent *e) {
     previous = e->position();
     setFocus();
-    if (editingMask && picked && e->button() == Qt::LeftButton && !(e->modifiers() & Qt::AltModifier)) {
+    if (scene && editingMask && picked && e->button() == Qt::LeftButton &&
+        !(e->modifiers() & Qt::AltModifier)) {
         draggingMask = true;
         stroke = {previous};
         if (drawing)

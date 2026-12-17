@@ -108,7 +108,7 @@ class Reader {
 };
 } // namespace
 
-Scene Scene::read(const QString &path) {
+Scene Scene::read(const QString &path, bool allowSkeleton) {
     Reader r(path);
     Scene s;
     auto doc = r.doc;
@@ -231,7 +231,15 @@ Scene Scene::read(const QString &path) {
             s.parts.push_back(std::move(part));
         }
     }
-    require(!s.parts.empty(), "No visible character mesh");
+    if (allowSkeleton && s.parts.empty() && s.skins.empty()) {
+        Skin skeleton;
+        for (int i : s.order) {
+            skeleton.joints.push_back(i);
+            skeleton.inverseBind.push_back(s.nodes[i].world.inverted());
+        }
+        s.skins.push_back(std::move(skeleton));
+    }
+    require((allowSkeleton && !s.nodes.empty()) || !s.parts.empty(), "No visible character mesh");
     s.measure();
     for (auto entry : doc["animations"].toArray()) {
         auto a = entry.toObject();
@@ -334,6 +342,15 @@ void Scene::apply(const std::vector<Pose> &pose) {
 }
 
 void Scene::measure() {
+    if (parts.empty() && !nodes.empty()) {
+        minimum = maximum = origin(nodes.front().world);
+        for (auto &n : nodes)
+            for (int k = 0; k < 3; k++) {
+                minimum[k] = std::min(minimum[k], origin(n.world)[k]);
+                maximum[k] = std::max(maximum[k], origin(n.world)[k]);
+            }
+        return;
+    }
     bool first = true;
     for (const auto &part : parts) {
         std::vector<QMatrix4x4> palette;

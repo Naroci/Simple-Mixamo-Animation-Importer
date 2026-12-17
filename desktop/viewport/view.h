@@ -15,6 +15,7 @@ class View : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
     void setScene(std::shared_ptr<Scene> loaded, bool fit);
     void setPose(int index, double seconds);
     void frame();
+    void frameArms();
     void frameJoint(int joint);
     QMatrix4x4 cameraMatrix() const;
     float pixelScale(QVector3D pivot) const;

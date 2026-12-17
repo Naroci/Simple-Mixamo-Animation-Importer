@@ -25,6 +25,20 @@ def load(path, scratch):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if 'FINISHED' not in bpy.ops.wm.fbx_import(filepath=str(path)):
         raise ValueError("Blender could not open the FBX file")
+    # Object slots outside the active take otherwise disappear when converting
+    # an FBX with multiple clips and animated mesh objects back to glTF.
+    if len(bpy.data.actions) > 1:
+        for action in bpy.data.actions:
+            for slot in action.slots:
+                obj = bpy.context.scene.objects.get(slot.name_display)
+                if not obj or slot.target_id_type != 'OBJECT' or obj.type == 'ARMATURE':
+                    continue
+                tracks = obj.animation_data_create().nla_tracks
+                track = tracks.new()
+                track.name = action.name
+                strip = track.strips.new(action.name, int(action.frame_range[0]), action)
+                strip.action_slot = slot
+                track.mute = True
     scratch.unlink(missing_ok=True)
     # Blender's importer adopts the FBX scene rate. Keep the original action timing.
     bpy.ops.export_scene.gltf(filepath=str(scratch), export_animation_mode='ACTIONS',
@@ -75,6 +89,7 @@ def write_fbx(doc, output, scratch):
     bpy.context.scene.render.fps = 60
     bpy.ops.import_scene.gltf(filepath=str(scratch), import_pack_images=True, disable_bone_shape=True)
     # glTF creates one named NLA track per clip. The FBX writer uses strip names.
+    groups = {}
     for obj in bpy.context.scene.objects:
         anim = obj.animation_data
         if not anim:
@@ -84,13 +99,35 @@ def write_fbx(doc, output, scratch):
             track.mute = False
             for strip in track.strips:
                 strip.name = track.name
+                groups.setdefault(track.name, []).append(strip)
     matrix = axis_conversion(to_forward='-Z', to_up='Y').to_4x4()
-    result = export_fbx_bin.save(ExportReport(), bpy.context, filepath=str(output),
-        global_matrix=matrix, axis_forward='-Z', axis_up='Y', apply_unit_scale=True,
-        apply_scale_options='FBX_SCALE_UNITS', add_leaf_bones=False,
-        bake_anim=bool(doc.doc.get('animations')), bake_anim_use_nla_strips=True,
-        bake_anim_use_all_actions=False, bake_anim_simplify_factor=0.0,
-        path_mode='COPY', embed_textures=True)
+    # Blender normally emits one take per object strip. Sample all strips of a
+    # clip together so a rigid receiver and the armature share one FBX stack.
+    original = export_fbx_bin.fbx_animations_do
+    def sample_group(scene_data, strip, start, end, *args, **kwargs):
+        members = groups.get(strip.name, [strip])
+        if strip != members[0]:
+            return None
+        for member in members:
+            member.mute = False
+        try:
+            return original(scene_data, strip, min(m.frame_start for m in members),
+                            max(m.frame_end for m in members), *args, **kwargs)
+        finally:
+            for member in members:
+                member.mute = True
+
+    try:
+        if any(len(group) > 1 for group in groups.values()):
+            export_fbx_bin.fbx_animations_do = sample_group
+        result = export_fbx_bin.save(ExportReport(), bpy.context, filepath=str(output),
+            global_matrix=matrix, axis_forward='-Z', axis_up='Y', apply_unit_scale=True,
+            apply_scale_options='FBX_SCALE_UNITS', add_leaf_bones=False,
+            bake_anim=bool(doc.doc.get('animations')), bake_anim_use_nla_strips=True,
+            bake_anim_use_all_actions=False, bake_anim_simplify_factor=0.0,
+            path_mode='COPY', embed_textures=True)
+    finally:
+        export_fbx_bin.fbx_animations_do = original
     if 'FINISHED' not in result:
         raise ValueError("FBX export failed")
 
@@ -167,9 +204,9 @@ def append_tracks(asset, req):
 
 
 def execute(req, scratch):
-    if req['operation'] == 'open':
+    if req['operation'] in ('open', 'motion'):
         asset = load(req['source'], scratch)
-        if not any('mesh' in n and 'skin' in n for n in asset.doc.get('nodes', [])):
+        if req['operation'] == 'open' and not any('mesh' in n and 'skin' in n for n in asset.doc.get('nodes', [])):
             raise ValueError("Open a skinned character first. Use Add Animations for motion-only files.")
         asset.write(req['output'])
         return {}

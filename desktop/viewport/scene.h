@@ -60,11 +60,11 @@ QJsonArray writeClipTracks(QIODevice &output, const Clip &clip);
 
 class Scene {
   public:
-    static Scene read(const QString &file);
+    static Scene read(const QString &file, bool allowSkeleton = false);
     int hips = -1;
     QVector3D facing;
     void measure();
-    std::vector<Pose> sample(const Clip *clip,float seconds) const;
+    std::vector<Pose> sample(const Clip *clip, float seconds) const;
     void apply(const std::vector<Pose> &pose);
     void evaluate(int clip, float seconds);
     void evaluate(const Clip *clip, float seconds);

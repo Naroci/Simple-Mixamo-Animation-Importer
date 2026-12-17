@@ -3,7 +3,7 @@ project(SimpleAnimImport VERSION 0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
-add_library(anim_desktop STATIC desktop/app/editor.cpp desktop/app/tracks.cpp desktop/viewport/move_gizmo.cpp desktop/app/view_grid.cpp desktop/app/files.cpp desktop/app/window_combine.cpp desktop/app/combine_panel.cpp desktop/app/window.cpp desktop/app/icons.cpp
+add_library(anim_desktop STATIC desktop/app/transfer_dialog.cpp desktop/viewport/transfer.cpp desktop/app/editor.cpp desktop/app/tracks.cpp desktop/viewport/move_gizmo.cpp desktop/app/view_grid.cpp desktop/app/files.cpp desktop/app/window_combine.cpp desktop/app/combine_panel.cpp desktop/app/window.cpp desktop/app/icons.cpp
     desktop/app/timeline.cpp desktop/viewport/pose.cpp desktop/viewport/selection.cpp desktop/viewport/composition.cpp desktop/viewport/scene.cpp desktop/viewport/view.cpp)
 target_include_directories(anim_desktop PUBLIC desktop/viewport desktop/app)
 target_link_libraries(anim_desktop PUBLIC Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)

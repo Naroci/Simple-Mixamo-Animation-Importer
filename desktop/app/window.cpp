@@ -1,5 +1,6 @@
 #include "window.h"
 #include "editor.h"
+#include "transfer_dialog.h"
 #include "icons.h"
 #include "files.h"
 #include "combine_panel.h"
@@ -281,7 +282,10 @@ Window::Window() {
     newClip->setIcon(lineIcon(Icon::Add));
     editClip = button("Edit as Copy…", "Edit as copy", side, [this] { editAnimation(true); });
     editClip->setIcon(lineIcon(Icon::Rename));
+    transferButton = button("Transfer Motion…", "Transfer motion", side, [this] { transferMotion(); });
+    transferButton->setIcon(lineIcon(Icon::Transfer));
     combineButton = button("Combine Clips…", "Combine clips", side, [this] { beginCombination(); });
+    combineButton->setIcon(lineIcon(Icon::Chain));
     sidePages = new QStackedWidget;
     sidePages->addWidget(panel);
     composer = new CombinePanel;
@@ -393,6 +397,7 @@ void Window::updateButtons() {
                    "SimpleAnimImport");
     openButton->setEnabled(!composing);
     recentButton->setEnabled(!composing);
+    transferButton->setEnabled(loaded && !composing);
     newClip->setEnabled(loaded && !composing);
     editClip->setEnabled(loaded && current >= 0 && !composing);
     combineButton->setEnabled(loaded && current >= 0);
@@ -966,4 +971,30 @@ void Window::editAnimation(bool copy) {
     editor.create = [this](const Clip &clip) { publishClips(base, {clip}); };
     if (!editor.exec())
         play(playing);
+}
+void Window::transferMotion() {
+    if (!scene || busy || composing)
+        return;
+    QScopedValueRollback guard(busy, true);
+    bool playing = timer.isActive();
+    play(false);
+    QStringList names, temporary;
+    for (auto &e : entries)
+        names << e.name;
+    QString working = base;
+    TransferDialog d(this, source, std::make_shared<Scene>(*scene), names, [&](QString file, bool parts) {
+        auto out = tempFile();
+        temporary << out;
+        job({{"operation", parts ? "attach" : "motion"}, {"source", file}, {"base", base}, {"output", out}},
+            "Opening " + QFileInfo(file).fileName() + "…");
+        auto model = std::make_shared<Scene>(Scene::read(out, !parts));
+        if (parts)
+            working = out;
+        return model;
+    });
+    d.create = [&](const std::vector<Clip> &clips) { publishClips(working, clips); };
+    if (!d.exec())
+        play(playing);
+    for (auto &file : temporary)
+        QFile::remove(file);
 }
