@@ -9,6 +9,11 @@ class Editor : public QDialog {
     Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStringList used,
            bool corrections = false);
     std::function<void(const Clip &)> create;
+    ViewGrid *views() const { return grid; }
+    bool canUndo() const { return !undo.empty(); }
+    bool canRedo() const { return !redo.empty(); }
+    void step(bool forward) { history(forward); }
+    std::function<void()> historyChanged;
 
   protected:
     void keyPressEvent(QKeyEvent *) override;

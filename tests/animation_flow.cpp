@@ -49,8 +49,16 @@ int main(int argc, char **argv) {
     verify(QTest::qWaitForWindowExposed(&w), "No Qt window");
     w.openModel(root + "/first_person_armsglb/scene.gltf");
     auto *library = w.findChild<QListWidget *>("characterClips");
-    QTimer::singleShot(200, [&] {
-        auto *edit = dynamic_cast<Editor *>(app.activeModalWidget());
+    auto *stack = w.findChild<QStackedWidget *>("workspaces");
+    auto activePage = [&]() {
+        QTest::qWait(140);
+        verify(!app.activeModalWidget() && stack->currentWidget()->window() == &w,
+               "Workspace opened outside the importer");
+        return stack->currentWidget();
+    };
+    click(&w, "Animation Editor");
+    {
+        auto *edit = dynamic_cast<Editor *>(activePage());
         verify(edit, "No editor");
         auto *tracks = dynamic_cast<Tracks *>(edit->findChild<QAbstractScrollArea *>("propertyTracks"));
         verify(tracks, "No timeline");
@@ -73,7 +81,7 @@ int main(int argc, char **argv) {
         click(edit, "Undo");
         click(edit, "Redo");
         if (argc > 2)
-            edit->grab().save(QString(argv[2]) + "/editor.png");
+            w.grab().save(QString(argv[2]) + "/editor.png");
         click(edit, "Auto Key   Off");
         auto verifyHandles = [&](View *v) {
             verify(v->isVisible() && v->isValid(), "Invalid editor pane");
@@ -112,18 +120,18 @@ int main(int argc, char **argv) {
             }
         };
         verifyHandles(static_cast<View *>(edit->findChild<QOpenGLWidget *>()));
-        click(edit, "Quad View");
+        click(&w, "Quad View");
         QTest::qWait(150);
         auto panes = edit->findChildren<QOpenGLWidget *>();
         verify(panes.size() == 4, "Missing panes");
         for (auto *widget : panes)
             verifyHandles(static_cast<View *>(widget));
         if (argc > 2)
-            edit->grab().save(QString(argv[2]) + "/quad.png");
+            w.grab().save(QString(argv[2]) + "/quad.png");
         click(edit, "Create Clip");
-    });
-    click(&w, "New animation");
+    }
     verify(library->count() == 1, "No created clip");
+    click(&w, "Single");
     QTest::keyClick(&w, Qt::Key_Z, Qt::ControlModifier);
     verify(library->count() == 0, "Undo failed");
     QTest::keyClick(&w, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
@@ -131,8 +139,9 @@ int main(int argc, char **argv) {
     qInfo() << "PASS external glTF, key insertion, drag, quad handles, create and library history";
 
     QTest::keyClick(&w, Qt::Key_Z, Qt::ControlModifier);
-    QTimer::singleShot(180, [&] {
-        auto *dialog = dynamic_cast<TransferDialog *>(app.activeModalWidget());
+    click(&w, "Transfer Motion");
+    {
+        auto *dialog = dynamic_cast<TransferDialog *>(activePage());
         verify(dialog, "Transfer dialog missing");
         dialog->openSource(root + "/usp/usp_test.glb");
         click(dialog, "P8 + reference");
@@ -144,14 +153,14 @@ int main(int argc, char **argv) {
         auto *clip = dialog->findChild<QComboBox *>("sourceClips");
         verify(clip->currentText() == "Idle_Unsil", "Missing hold");
         if (argc > 2)
-            dialog->grab().save(QString(argv[2]) + "/transfer.png");
+            w.grab().save(QString(argv[2]) + "/transfer.png");
         clip->setCurrentText("Shoot.1_Unsil");
         clip->activated(clip->currentIndex());
         dialog->findChild<QSlider *>()->setValue(1700);
         click(dialog, "Mirror X");
         click(dialog, "Mirror X");
         if (argc > 2)
-            dialog->grab().save(QString(argv[2]) + "/shoot.png");
+            w.grab().save(QString(argv[2]) + "/shoot.png");
         QTimer::singleShot(120, [&] {
             auto *review = app.activeModalWidget();
             auto *confirm = review->findChild<QCheckBox *>();
@@ -160,8 +169,7 @@ int main(int argc, char **argv) {
             click(review, "Create Clips");
         });
         click(dialog, "Review Clips…");
-    });
-    click(&w, "Transfer motion");
+    }
     verify(library->count() == 4, "Wrong number of clips");
     QTest::keyClick(&w, Qt::Key_Z, Qt::ControlModifier);
     verify(library->count() == 0, "Parts undo failed");
@@ -223,39 +231,39 @@ int main(int argc, char **argv) {
     verify(transfer.restore(data), "Mapping round trip");
     data["signature"] = "wrong";
     verify(!transfer.restore(data), "Unsafe profile reuse");
-    QTimer::singleShot(120, [&] {
-        auto *edit = dynamic_cast<Editor *>(app.activeModalWidget());
+    click(&w, "Edit as copy");
+    {
+        auto *edit = dynamic_cast<Editor *>(activePage());
         verify(edit, "No copy editor");
         auto *tracks = dynamic_cast<Tracks *>(edit->findChild<QAbstractScrollArea *>("propertyTracks"));
         verify(tracks, "Missing tracks on copy");
         tracks->seek(.25);
         click(edit, "Match First Pose");
         click(edit, "Cancel");
-    });
-    click(&w, "Edit as copy");
+    }
     verify(library->count() == 4, "Cancel changed library");
     QTimer::singleShot(100, [&] {
         auto *start = qobject_cast<QInputDialog *>(app.activeModalWidget());
         verify(start, "Missing clip choices");
         start->setTextValue("Correct selected clip");
         start->accept();
-        QTimer::singleShot(120, [&] {
-            auto *edit = dynamic_cast<Editor *>(app.activeModalWidget());
-            verify(edit && edit->windowTitle().contains("Correction"), "Wrong editor");
-            auto *tracks = dynamic_cast<Tracks *>(edit->findChild<QAbstractScrollArea *>("propertyTracks"));
-            tracks->seek(.5);
-            for (auto *f : edit->findChildren<QDoubleSpinBox *>())
-                if (f->accessibleName() == "Rotation X")
-                    f->setValue(9);
-            click(edit, "Key Rotation");
-            tracks->seek(0);
-            for (auto *f : edit->findChildren<QDoubleSpinBox *>())
-                if (f->accessibleName() == "Rotation X")
-                    verify(std::abs(f->value()) < .01, "Correction changed the initial pose");
-            click(edit, "Create Clip");
-        });
     });
     click(&w, "New animation");
+    {
+        auto *edit = dynamic_cast<Editor *>(activePage());
+        verify(edit && edit->windowTitle().contains("Correction"), "Wrong editor");
+        auto *tracks = dynamic_cast<Tracks *>(edit->findChild<QAbstractScrollArea *>("propertyTracks"));
+        tracks->seek(.5);
+        for (auto *f : edit->findChildren<QDoubleSpinBox *>())
+            if (f->accessibleName() == "Rotation X")
+                f->setValue(9);
+        click(edit, "Key Rotation");
+        tracks->seek(0);
+        for (auto *f : edit->findChildren<QDoubleSpinBox *>())
+            if (f->accessibleName() == "Rotation X")
+                verify(std::abs(f->value()) < .01, "Correction changed the initial pose");
+        click(edit, "Create Clip");
+    }
     verify(library->count() == 5, "Correction not published");
     qInfo() << "PASS synchronized USP transfer, verified reference, four clips, parts, undo, export";
 }

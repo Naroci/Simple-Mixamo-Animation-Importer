@@ -1,5 +1,6 @@
 #include "window.h"
 #include "editor.h"
+#include "in_place_page.h"
 #include "transfer_dialog.h"
 #include "icons.h"
 #include "files.h"
@@ -164,8 +165,47 @@ Window::Window() {
     QWidget#fileBar > QToolButton::menu-indicator {image:none;width:0;}
     QToolTip {background:#262b32;color:white;border:1px solid #67707d;}
     )");
+    auto *shell = new QWidget;
+    setCentralWidget(shell);
+    auto *body = new QVBoxLayout(shell);
+    body->setSpacing(0);
+    body->setContentsMargins(0, 0, 0, 0);
+    auto *tabs = new QWidget;
+    tabs->setObjectName("modes");
+    tabs->setStyleSheet("QWidget#modes {background:#202329;border-bottom:1px solid #41454d;}"
+                        "QWidget#modes "
+                        "QPushButton{font-size:14px;background:transparent;border:none;border-radius:0;"
+                        "padding:0 16px;height:42px;}"
+                        "QWidget#modes QPushButton:hover:enabled{background:#343942;}"
+                        "QWidget#modes QPushButton:checked{background:#223d55;border-bottom:2px solid "
+                        "#55adff;color:#b6dfff;}");
+    auto *nav = new QHBoxLayout(tabs);
+    nav->setContentsMargins(12, 0, 15, 0);
+    nav->setSpacing(0);
+    modes = new QButtonGroup(this);
+    int index = 0;
+    for (auto [icon, label] : {std::pair{Icon::Clip, "Clips"},
+                               {Icon::Rename, "Animation Editor"},
+                               {Icon::Transfer, "Transfer Motion"},
+                               {Icon::Frame, "In Place"}}) {
+        auto *b = new QPushButton(lineIcon(icon), "  " + QString(label));
+        b->setIconSize({18, 18});
+        b->setCheckable(true);
+        b->setToolTip(label);
+        b->setAccessibleName(label);
+        b->setFocusPolicy(Qt::NoFocus);
+        nav->addWidget(b);
+        modes->addButton(b, index++);
+    }
+    modes->button(0)->setChecked(true);
+    connect(modes, &QButtonGroup::idClicked, this, &Window::switchPage);
+    nav->addStretch();
+    body->addWidget(tabs);
+    workspaces = new QStackedWidget;
+    workspaces->setObjectName("workspaces");
+    body->addWidget(workspaces, 1);
     auto *center = new QWidget;
-    setCentralWidget(center);
+    workspaces->addWidget(center);
     auto *outer = new QVBoxLayout(center);
     outer->setContentsMargins(8, 7, 8, 6);
     outer->setSpacing(7);
@@ -229,11 +269,15 @@ Window::Window() {
     exportButton->setIcon(lineIcon(Icon::Export));
     strip->separator();
     undoButton = button("", "Undo", bar, [this] {
-        if (!composing && !busy)
+        if (auto *editor = dynamic_cast<Editor *>(page))
+            editor->step(false);
+        else if (!page && !composing && !busy)
             history.undo();
     });
     redoButton = button("", "Redo", bar, [this] {
-        if (!composing && !busy)
+        if (auto *editor = dynamic_cast<Editor *>(page))
+            editor->step(true);
+        else if (!page && !composing && !busy)
             history.redo();
     });
     undoButton->setIcon(lineIcon(Icon::Undo));
@@ -245,7 +289,7 @@ Window::Window() {
     strip->separator();
     auto *split = new QSplitter;
     outer->addWidget(split, 1);
-    auto *viewer = new ViewGrid;
+    auto *viewer = viewerGrid = new ViewGrid;
     viewer->addControls(bar);
     strip->prepare(fileLabel);
     view = viewer->main;
@@ -331,6 +375,8 @@ Window::Window() {
     maskTools->adjustSize();
     maskTools->move(10, 10);
     viewer->layoutChanged = [this, mesh, bones, box, lasso](bool quad) {
+        if (activeGrid)
+            activeGrid->setQuad(quad);
         navigationTools->move(10, quad ? 31 : 10);
         maskTools->move(10, quad ? 31 : 10);
         for (auto *b : {mesh, bones, box, lasso}) {
@@ -512,21 +558,30 @@ void Window::updateButtons() {
                    "SimpleAnimImport");
     fileLabel->setText(QFileInfo(source).fileName() + (history.isClean() ? "" : "  *"));
     fileLabel->setToolTip(QDir::toNativeSeparators(source));
-    undoButton->setEnabled(!composing && history.canUndo());
-    redoButton->setEnabled(!composing && history.canRedo());
+    const bool library = !page && !composing;
+    modes->button(1)->setEnabled(loaded && !composing);
+    modes->button(2)->setEnabled(loaded && !composing);
+    modes->button(3)->setEnabled(loaded && current >= 0 && !composing);
+    auto *editor = dynamic_cast<Editor *>(page);
+    undoButton->setEnabled(editor ? editor->canUndo() : library && history.canUndo());
+    redoButton->setEnabled(editor ? editor->canRedo() : library && history.canRedo());
     undoButton->setToolTip("Undo " + history.undoText() + " (" + QKeySequence(QKeySequence::Undo).toString() +
                            ")");
     redoButton->setToolTip("Redo " + history.redoText() + " (" + QKeySequence(QKeySequence::Redo).toString() +
                            ")");
-    openButton->setEnabled(!composing);
-    recentButton->setEnabled(!composing);
+    if (editor) {
+        undoButton->setToolTip("Undo pose edit");
+        redoButton->setToolTip("Redo pose edit");
+    }
+    openButton->setEnabled(library);
+    recentButton->setEnabled(library);
     transferButton->setEnabled(loaded && !composing);
     newClip->setEnabled(loaded && !composing);
     editClip->setEnabled(loaded && current >= 0 && !composing);
     combineButton->setEnabled(loaded && current >= 0);
-    addButton->setEnabled(loaded && !composing);
-    saveButton->setEnabled(loaded && !composing);
-    exportButton->setEnabled(loaded && !composing);
+    addButton->setEnabled(loaded && library);
+    saveButton->setEnabled(loaded && library);
+    exportButton->setEnabled(loaded && library);
     int selected = 0;
     for (auto *i : list->selectedItems())
         if (!i->isHidden())
@@ -606,12 +661,12 @@ bool Window::discard() {
     return choice == QMessageBox::Discard || (choice == QMessageBox::Save && save(false));
 }
 void Window::keyPressEvent(QKeyEvent *event) {
-    if (!composing && !busy && event->matches(QKeySequence::Undo)) {
+    if (!page && !composing && !busy && event->matches(QKeySequence::Undo)) {
         history.undo();
         event->accept();
         return;
     }
-    if (!composing && !busy && event->matches(QKeySequence::Redo)) {
+    if (!page && !composing && !busy && event->matches(QKeySequence::Redo)) {
         history.redo();
         event->accept();
         return;
@@ -619,6 +674,10 @@ void Window::keyPressEvent(QKeyEvent *event) {
     QMainWindow::keyPressEvent(event);
 }
 void Window::closeEvent(QCloseEvent *e) {
+    if (page && (busy || !leavePage())) {
+        e->ignore();
+        return;
+    }
     if (composing && !busy) {
         if (QMessageBox::question(this, "Combine Clips", "Discard this combination and close?",
                                   QMessageBox::Discard | QMessageBox::Cancel) != QMessageBox::Discard) {
@@ -682,7 +741,7 @@ QJsonObject Window::job(QJsonObject req, const QString &label) {
     return ob;
 }
 void Window::openModel(QString path) {
-    if (composing || busy || !discard())
+    if (page || composing || busy || !discard())
         return;
     QScopedValueRollback guard(busy, true);
     play(false);
@@ -976,7 +1035,7 @@ bool Window::save(bool exporting) {
     }
 }
 void Window::dragEnterEvent(QDragEnterEvent *e) {
-    if (!composing && !busy && e->mimeData()->hasUrls())
+    if (!page && !composing && !busy && e->mimeData()->hasUrls())
         e->acceptProposedAction();
 }
 void Window::dropEvent(QDropEvent *e) {
@@ -984,7 +1043,7 @@ void Window::dropEvent(QDropEvent *e) {
     for (auto &u : e->mimeData()->urls())
         if (u.isLocalFile())
             paths << u.toLocalFile();
-    if (paths.isEmpty() || composing || busy)
+    if (page || paths.isEmpty() || composing || busy)
         return;
     if (!scene) {
         openModel(paths.takeFirst());
@@ -1058,7 +1117,7 @@ void Window::publishClips(const QString &input, const std::vector<Clip> &clips) 
     play(true);
 }
 void Window::editAnimation(bool copy) {
-    if (!scene || busy || composing)
+    if (page || !scene || busy || composing)
         return;
     QScopedValueRollback guard(busy, true);
     bool playing = timer.isActive();
@@ -1092,34 +1151,118 @@ void Window::editAnimation(bool copy) {
     for (auto &n : names)
         used.insert(n.toCaseFolded());
     initial.name = uniqueName(copy ? list->currentItem()->text() + " Copy" : "New Animation", used);
-    Editor editor(this, std::make_shared<Scene>(*scene), std::move(initial), names, corrections);
-    editor.create = [this](const Clip &clip) { publishClips(base, {clip}); };
-    if (!editor.exec())
-        play(playing);
+    auto *editor =
+        new Editor(workspaces, std::make_shared<Scene>(*scene), std::move(initial), names, corrections);
+    editor->create = [this](const Clip &clip) { publishClips(base, {clip}); };
+    editor->historyChanged = [this, editor] {
+        undoButton->setEnabled(editor->canUndo());
+        redoButton->setEnabled(editor->canRedo());
+    };
+    enterPage(editor, 1, editor->views(), playing);
 }
 void Window::transferMotion() {
-    if (!scene || busy || composing)
+    if (page || !scene || busy || composing)
         return;
-    QScopedValueRollback guard(busy, true);
     bool playing = timer.isActive();
     play(false);
-    QStringList names, temporary;
-    for (auto &e : entries)
-        names << e.name;
-    QString working = base;
-    TransferDialog d(this, source, std::make_shared<Scene>(*scene), names, [&](QString file, bool parts) {
-        auto out = tempFile();
-        temporary << out;
-        job({{"operation", parts ? "attach" : "motion"}, {"source", file}, {"base", base}, {"output", out}},
-            "Opening " + QFileInfo(file).fileName() + "…");
-        auto model = std::make_shared<Scene>(Scene::read(out, !parts));
-        if (parts)
-            working = out;
-        return model;
+    QStringList names;
+    for (auto &entry : entries)
+        names << entry.name;
+    struct Session {
+        QString working;
+        QStringList temporary;
+        ~Session() {
+            for (auto &file : temporary)
+                QFile::remove(file);
+        }
+    };
+    auto session = std::make_shared<Session>();
+    session->working = base;
+    auto *transfer = new TransferDialog(workspaces, source, std::make_shared<Scene>(*scene), names,
+                                        [this, session](QString file, bool parts) {
+                                            auto out = tempFile();
+                                            session->temporary << out;
+                                            job({{"operation", parts ? "attach" : "motion"},
+                                                 {"source", file},
+                                                 {"base", base},
+                                                 {"output", out}},
+                                                "Opening " + QFileInfo(file).fileName() + "…");
+                                            auto model = std::make_shared<Scene>(Scene::read(out, !parts));
+                                            if (parts)
+                                                session->working = out;
+                                            return model;
+                                        });
+    transfer->create = [this, session](const std::vector<Clip> &clips) {
+        publishClips(session->working, clips);
+    };
+    enterPage(transfer, 2, nullptr, playing);
+}
+void Window::fixMotion() {
+    if (page || !scene || busy || composing || current < 0)
+        return;
+    bool playing = timer.isActive();
+    play(false);
+    QList<QPair<int, QString>> clips;
+    for (auto &entry : entries)
+        clips.append({entry.index, entry.name});
+    auto *fix = new InPlacePage(workspaces, std::make_shared<Scene>(*scene), clips, current);
+    fix->create = [this](const Clip &clip) { publishClips(base, {clip}); };
+    enterPage(fix, 3, fix->grid, playing);
+}
+void Window::enterPage(QDialog *widget, int mode, ViewGrid *grid, bool resume) {
+    page = widget;
+    page->setProperty("workspaceMode", mode);
+    activeGrid = grid;
+    modes->button(mode)->setChecked(true);
+    for (auto *action : historyActions)
+        removeAction(action);
+    workspaces->addWidget(page);
+    workspaces->setCurrentWidget(page);
+    viewerGrid->enableControls(grid != nullptr);
+    if (grid)
+        grid->setQuad(viewerGrid->isQuad());
+    updateButtons();
+    connect(widget, &QDialog::finished, this, [this, widget, resume](int result) {
+        if (widget != page)
+            return;
+        page = nullptr;
+        activeGrid = nullptr;
+        workspaces->setCurrentIndex(0);
+        workspaces->removeWidget(widget);
+        widget->deleteLater();
+        modes->button(0)->setChecked(true);
+        viewerGrid->enableControls(true);
+        for (auto *action : historyActions)
+            addAction(action);
+        updateButtons();
+        if (!result)
+            play(resume);
     });
-    d.create = [&](const std::vector<Clip> &clips) { publishClips(working, clips); };
-    if (!d.exec())
-        play(playing);
-    for (auto &file : temporary)
-        QFile::remove(file);
+}
+bool Window::leavePage() {
+    if (!page)
+        return true;
+    auto *edit = dynamic_cast<Editor *>(page);
+    auto *transfer = dynamic_cast<TransferDialog *>(page);
+    if ((edit && edit->canUndo()) || (transfer && transfer->hasSource())) {
+        if (QMessageBox::question(this, "Leave workspace", "Discard this draft and leave the workspace?",
+                                  QMessageBox::Discard | QMessageBox::Cancel) != QMessageBox::Discard)
+            return false;
+    }
+    page->reject();
+    return true;
+}
+void Window::switchPage(int mode) {
+    int previous = page ? page->property("workspaceMode").toInt() : 0;
+    if (mode == previous)
+        return;
+    modes->button(previous)->setChecked(true);
+    if (!scene || busy || composing || !leavePage())
+        return;
+    if (mode == 1)
+        editAnimation(current >= 0);
+    if (mode == 2)
+        transferMotion();
+    if (mode == 3)
+        fixMotion();
 }

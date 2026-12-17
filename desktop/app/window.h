@@ -15,6 +15,9 @@ class QCheckBox;
 class QLabel;
 class View;
 class Timeline;
+class QDialog;
+class ViewGrid;
+class QButtonGroup;
 class CombinePanel;
 class QStackedWidget;
 class QAction;
@@ -35,6 +38,14 @@ class Window : public QMainWindow {
 
   private:
     void beginCombination();
+    void enterPage(QDialog *widget, int mode, ViewGrid *views, bool resume);
+    bool leavePage();
+    void switchPage(int mode);
+    void fixMotion();
+    QStackedWidget *workspaces;
+    QDialog *page = nullptr;
+    QButtonGroup *modes;
+    ViewGrid *viewerGrid, *activeGrid = nullptr;
     void editAnimation(bool copy);
     void transferMotion();
     QPushButton *transferButton;

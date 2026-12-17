@@ -9,6 +9,7 @@ class TransferDialog : public QDialog {
                    Loader load);
     std::function<void(const std::vector<Clip> &)> create;
     void openSource(QString path);
+    bool hasSource() const { return bool(source); }
 
   protected:
     void dragEnterEvent(QDragEnterEvent *) override;

@@ -45,9 +45,9 @@ TransferDialog::TransferDialog(QWidget *parent, QString model, std::shared_ptr<S
     : QDialog(parent), load(std::move(loader)), path(model), folder(QFileInfo(model).absolutePath()),
       used(names), target(std::move(dst)) {
     setWindowTitle("Transfer Motion");
-    setWindowFlag(Qt::WindowMaximizeButtonHint);
+    setWindowFlags(Qt::Widget);
     setAcceptDrops(true);
-    resize(1320, 886);
+
     auto *layout = new QVBoxLayout(this);
     auto *bar = line(layout);
     auto *title = new QLabel("Transfer Motion");

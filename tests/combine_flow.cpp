@@ -171,14 +171,20 @@ int main(int argc, char **argv) {
         click("Combine clips");
         auto *viewer = static_cast<View *>(w.findChild<QOpenGLWidget *>());
         auto addLayer = [&](int index) {
-            QTimer::singleShot(50, [&app, index] {
+            auto *rows = w.findChild<QListWidget *>("motionRows");
+            int oldCount = rows->count();
+            // Trigger the intended item directly so desktop focus changes during the
+            // popup cannot send Return to the viewport or a different selection.
+            QTimer::singleShot(0, &w, [&app, index] {
                 auto *menu = qobject_cast<QMenu *>(app.activePopupWidget());
                 if (!menu)
                     return;
-                menu->setActiveAction(menu->actions().at(index));
-                QTest::keyClick(menu, Qt::Key_Return);
+                menu->actions().at(index)->trigger();
+                menu->close();
             });
             click("Add motion");
+            check(rows->count() == oldCount + 1 && rows->currentRow() == oldCount,
+                  "Add Motion did not select the new layer");
         };
         auto reference = Scene::read(model);
         auto jointPoint = [&](const QString &suffix, float fraction) {

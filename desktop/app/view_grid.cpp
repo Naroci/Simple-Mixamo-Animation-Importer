@@ -10,7 +10,7 @@ ViewGrid::ViewGrid(QWidget *parent) : QWidget(parent) {
     main->synchronize = [this] { sync(); };
 }
 void ViewGrid::addControls(QHBoxLayout *bar) {
-    auto *group = new QButtonGroup(this);
+    auto *group = controls = new QButtonGroup(this);
     for (bool multi : {false, true}) {
         auto name = multi ? "Quad View" : "Single";
         auto *b = new QPushButton(lineIcon(multi ? Icon::Quad : Icon::Box), name);
@@ -23,7 +23,12 @@ void ViewGrid::addControls(QHBoxLayout *bar) {
         bar->addWidget(b);
         connect(b, &QPushButton::clicked, this, [this, multi] { setQuad(multi); });
     }
-    new QShortcut(QKeySequence("Ctrl+Alt+Q"), this, [this, group] { group->button(!quad)->click(); });
+    new QShortcut(QKeySequence("Ctrl+Alt+Q"), bar->parentWidget(),
+                  [this, group] { group->button(!quad)->click(); });
+}
+void ViewGrid::enableControls(bool enabled) {
+    for (auto *button : controls->buttons())
+        button->setEnabled(enabled);
 }
 QList<View *> ViewGrid::panes() const {
     if (!quad)

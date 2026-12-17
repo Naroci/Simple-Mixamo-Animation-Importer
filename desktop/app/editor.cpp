@@ -35,8 +35,8 @@ Editor::Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStr
                bool corrections)
     : QDialog(parent), scene(std::move(model)), used(names) {
     setWindowTitle("Edit Animation");
-    setWindowFlag(Qt::WindowMaximizeButtonHint);
-    resize(1440, 1000);
+    setWindowFlags(Qt::Widget);
+
     draft.clip = std::move(initial);
     for (auto &c : draft.clip.channels)
         for (float &t : c.time)
@@ -87,7 +87,7 @@ void Editor::build() {
     grid = new ViewGrid;
     view = grid->main;
     left->addWidget(grid, 1);
-    grid->addControls(bar);
+
     view->editingMask = view->poseBones = true;
     view->meshMask = false;
     view->setScene(scene, true);
@@ -274,7 +274,7 @@ void Editor::build() {
     inspector->addWidget(notice);
     inspector->addStretch();
     auto *end = new QHBoxLayout;
-    inspector->addLayout(end);
+    end->setContentsMargins(12, 0, 14, 5);
     action(end, "Cancel", [this] { reject(); });
     auto *done = action(end, "Create Clip", [this] { finish(); });
     done->setStyleSheet("background:#2377c9;font-weight:bold;");
@@ -284,7 +284,10 @@ void Editor::build() {
     scroll->setWidgetResizable(true);
     scroll->setWidget(panel);
     scroll->setFixedWidth(376);
-    topRow->addWidget(scroll);
+    auto *rightColumn = new QVBoxLayout;
+    rightColumn->addWidget(scroll, 1);
+    rightColumn->addLayout(end);
+    topRow->addLayout(rightColumn);
     auto *lower = new QWidget;
     split->addWidget(lower);
     auto *bottom = new QVBoxLayout(lower);
@@ -355,7 +358,7 @@ void Editor::build() {
         tracks->zoom = x;
         tracks->rebuild();
     });
-    split->setSizes({530, 470});
+    split->setSizes({590, 410});
     tracks->seek = [this](float t) { return seek(t); };
     tracks->choose = [this](TrackId id) { pick(id); };
     tracks->insert = [this](TrackId id) { insert(id); };
@@ -427,6 +430,8 @@ QVector3D Editor::display(TrackId id) const {
     return scale;
 }
 void Editor::refresh(bool follow) {
+    if (historyChanged && !timer.isActive())
+        historyChanged();
     auto &clip = draft.clip;
     float t = tracks->seconds;
     if (original) {

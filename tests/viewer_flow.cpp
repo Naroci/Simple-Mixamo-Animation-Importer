@@ -1,5 +1,7 @@
 #include "window.h"
 #include "view.h"
+#include "in_place_page.h"
+#include "pose.h"
 #include <QtTest>
 #include <QtWidgets>
 #include <QSurfaceFormat>
@@ -139,6 +141,36 @@ int main(int argc, char **argv) {
         check(unexpected.isEmpty(), qPrintable(unexpected));
         auto subset = Scene::read(dir.filePath("selected.glb"));
         check(subset.clips.size() == 1 && subset.clips[0].name == "Walk", "Selected clip export failed");
+        click("In Place");
+        QTest::qWait(180);
+        auto *stack = w.findChild<QStackedWidget *>("workspaces");
+        auto *fix = dynamic_cast<InPlacePage *>(stack->currentWidget());
+        check(fix && fix->window() == &w && !app.activeModalWidget(), "Expected embedded In Place");
+        if (argc > 3)
+            w.grab().save(QString(argv[3]) + "-place.png");
+        for (auto *b : fix->findChildren<QPushButton *>())
+            if (b->text() == "Create Clip")
+                b->click();
+        check(list->count() == count + 2 && list->currentItem()->text() == "Walk In Place",
+              "In-place copy missing");
+        check(QFile::remove(dir.filePath("selected.glb")), "Cannot refresh the test export");
+        click("Export character");
+        auto fixed = Scene::read(dir.filePath("selected.glb"));
+        check(fixed.clips.size() == 1 && fixed.hips >= 0, "Missing in-place target");
+        fixed.evaluate(0, 0);
+        auto start = origin(fixed.nodes[fixed.hips].world);
+        for (int k = 0; k <= 90; k++) {
+            float t = fixed.clips[0].duration * k / 90.f;
+            fixed.evaluate(0, t);
+            subset.evaluate(0, t);
+            auto pos = origin(fixed.nodes[fixed.hips].world);
+            auto original = origin(subset.nodes[subset.hips].world);
+            check(std::abs(pos.x() - start.x()) < .001 && std::abs(pos.z() - start.z()) < .001 &&
+                      std::abs(pos.y() - original.y()) < .001,
+                  "Exported hip drift or height change");
+        }
+        click("Undo");
+        check(list->count() == count + 1, "Undo in place");
         click("Save in original format");
         check(unexpected.isEmpty(), qPrintable(unexpected));
         w.openModel(model);
