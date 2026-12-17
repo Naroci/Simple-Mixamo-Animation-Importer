@@ -22,7 +22,9 @@ The toolbar contains recent models, file operations, undo, redo, the current fil
 
 Open **Workspace** next to **Single** and **Quad View**. Choose **Clips**, **Animation Editor**, **Transfer Motion** or **In Place**. The toolbar shows the current workspace and the menu marks it with a check. You can also use the arrow keys to move between tiles, Enter to select and Esc to close the menu.
 
-Each workspace uses the open model. Create a clip to add it to the library, then save or export from **Clips**. Cancelling a draft leaves the library unchanged.
+You can switch workspaces before loading a model. [Preview the empty Animation Editor](docs/empty-editor.png). Choose **Open Model**, use **Recent Models** or drop a model into the window to start working in the selected workspace. Editing tools become available when their input is ready. In **Transfer Motion**, the first model is the target. Use **Source…** or drop a second file to load the motion. In **In Place**, use **Add Animations** if the model has no clips.
+
+Create a clip to add it to the library, then save or export from **Clips**. Cancelling a draft leaves the library unchanged.
 
 ![The Workspace menu with Clips selected](docs/workspace-menu.png)
 
@@ -97,7 +99,9 @@ The desktop flow test opens a temporary copy, drops a clip onto the window, rena
 ./build/viewer_flow /path/to/WElf_Female_Default.glb /path/to/walking.fbx
 ```
 
-To register this test with CTest, set `SIMPLEANIM_TEST_MODEL` and `SIMPLEANIM_TEST_CLIP` to the sample paths when configuring CMake. The combination test always checks curve timing, layer priority and visible-surface picking. Set `SIMPLEANIM_TEST_COMBINATION` to a multi-clip Mixamo GLB to exercise selection, clip creation, save, undo and reopening through the UI. The full UI test uses a humanoid with a right hand, finger bones and at least three skeletal clips. Run `ctest --test-dir build --output-on-failure` in a graphical desktop session.
+Set `SIMPLEANIM_TEST_MODEL` and `SIMPLEANIM_TEST_CLIP` to the sample paths when configuring CMake to register the viewer and workspace tests with CTest. The workspace test checks navigation before loading a model, the file picker, recent models, drag and drop, and adding the first clip in **In Place**.
+
+The combination test always checks curve timing, layer priority and visible-surface picking. Set `SIMPLEANIM_TEST_COMBINATION` to a multi-clip Mixamo GLB to exercise selection, clip creation, save, undo and reopening through the UI. The full UI test uses a humanoid with a right hand, finger bones and at least three skeletal clips. Run `ctest --test-dir build --output-on-failure` in a graphical desktop session.
 
 The batch regression uses the supplied TalesOfTeha character directory, the Female Basic Locomotion Pack and a temporary output directory.
 
