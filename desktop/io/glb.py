@@ -4,10 +4,15 @@ import struct
 from pathlib import Path
 
 import numpy as np
+from assets import pack
+import base64
 
 
 class Glb:
     def __init__(self, path):
+        if Path(path).suffix.lower() == '.gltf':
+            self.doc, self.bin = pack(Path(path))
+            return
         data = Path(path).read_bytes()
         if len(data) < 28 or struct.unpack_from("<4sII", data) != (b"glTF", 2, len(data)):
             raise ValueError("Invalid GLB 2.0 file")
@@ -93,6 +98,11 @@ class Glb:
 
     def write(self, path):
         self.doc['buffers'][0]['byteLength'] = len(self.bin)
+        if Path(path).suffix.lower() == '.gltf':
+            doc = dict(self.doc, buffers=[dict(byteLength=len(self.bin),
+                uri='data:application/octet-stream;base64,' + base64.b64encode(self.bin).decode())])
+            Path(path).write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
+            return
         meta = json.dumps(self.doc, ensure_ascii=False, separators=(',', ':')).encode()
         meta += b' ' * (-len(meta) % 4)
         with Path(path).open('wb') as f:

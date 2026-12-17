@@ -12,6 +12,42 @@ QIcon lineIcon(Icon icon) {
     p.setPen(QPen(QColor("#e6ebf4"), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     auto path = [&](std::initializer_list<QPointF> points) { p.drawPolyline(QPolygonF(points)); };
     switch (icon) {
+    case Icon::Clock:
+        p.drawEllipse(QPointF(12, 12), 9, 9);
+        path({{12, 6}, {12, 12}, {17, 15}});
+        break;
+    case Icon::Quad:
+        for (int x : {2, 13})
+            for (int y : {2, 13})
+                p.drawRoundedRect(x, y, 9, 9, 1, 1);
+        break;
+    case Icon::Rotate:
+        p.drawArc(4, 4, 16, 16, 40 * 16, 285 * 16);
+        path({{17, 2}, {19, 8}, {13, 8}});
+        break;
+    case Icon::Scale:
+        p.drawRect(3, 14, 7, 7);
+        p.drawLine(10, 14, 21, 3);
+        path({{13, 3}, {21, 3}, {21, 11}});
+        break;
+    case Icon::Mesh:
+        path({{3, 7}, {12, 2}, {21, 7}, {21, 17}, {12, 22}, {3, 17}, {3, 7}, {12, 12}, {21, 7}});
+        p.drawLine(12, 12, 12, 22);
+        break;
+    case Icon::Front:
+        path({{2, 12}, {6, 7}, {12, 5}, {18, 7}, {22, 12}, {18, 17}, {12, 19}, {6, 17}, {2, 12}});
+        p.drawEllipse(QPointF(12, 12), 3, 3);
+        break;
+    case Icon::Chain:
+        for (QPoint pt : {QPoint(4, 18), QPoint(10, 7), QPoint(20, 14)})
+            p.drawEllipse(pt, 2, 2);
+        path({{5, 16}, {9, 9}});
+        path({{12, 8}, {18, 13}});
+        break;
+    case Icon::Transfer:
+        path({{3, 7}, {21, 7}, {16, 2}});
+        path({{21, 17}, {3, 17}, {8, 22}});
+        break;
     case Icon::Open:
         path({{2, 19}, {2, 5}, {9, 5}, {11, 8}, {19, 8}, {19, 10}});
         path({{2, 19}, {6, 11}, {22, 11}, {18, 19}, {2, 19}});

@@ -12,15 +12,16 @@ from bpy_extras.io_utils import axis_conversion
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from glb import Glb
+from assets import attach
 from retarget import Rig, binding, transfer
 
 
 def load(path, scratch):
     path = Path(path)
-    if path.suffix.lower() == '.glb':
+    if path.suffix.lower() in ('.glb', '.gltf'):
         return Glb(path)
     if path.suffix.lower() != '.fbx':
-        raise ValueError("Choose an FBX or GLB file")
+        raise ValueError("Choose an FBX, glTF or GLB file")
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if 'FINISHED' not in bpy.ops.wm.fbx_import(filepath=str(path)):
         raise ValueError("Blender could not open the FBX file")
@@ -112,10 +113,10 @@ def save(req, scratch):
         candidate = Path(folder) / path.name
         if path.suffix.lower() == '.fbx':
             write_fbx(asset, candidate, scratch)
-        elif path.suffix.lower() == '.glb':
+        elif path.suffix.lower() in ('.glb', '.gltf'):
             asset.write(candidate)
         else:
-            raise ValueError("Choose an FBX or GLB destination")
+            raise ValueError("Choose an FBX, glTF or GLB destination")
         check = load(candidate, scratch)
         if sorted(a.get('name', '') for a in check.doc.get('animations', [])) != names:
             raise ValueError("Reopening the export returned different clip names")
@@ -136,8 +137,7 @@ def save(req, scratch):
     return {}
 
 
-def append_combination(req):
-    asset = Glb(req['base'])
+def append_tracks(asset, req):
     channels, samplers = [], []
     offset = 0
     samples = np.fromfile(req['samples'], dtype='<f4')
@@ -157,8 +157,6 @@ def append_combination(req):
     if offset != len(samples) or not channels:
         raise ValueError("Incomplete combined animation")
     asset.doc.setdefault('animations', []).append(dict(name=req['name'], channels=channels, samplers=samplers))
-    asset.write(req['output'])
-    return {}
 
 
 def execute(req, scratch):
@@ -171,7 +169,16 @@ def execute(req, scratch):
     if req['operation'] == 'add':
         return add(req, scratch)
     if req['operation'] == 'combine':
-        return append_combination(req)
+        asset = Glb(req['base'])
+        for clip in req.get('clips', [req]):
+            append_tracks(asset, clip)
+        asset.write(req['output'])
+        return {}
+    if req['operation'] == 'attach':
+        asset = Glb(req['base'])
+        attach(asset, load(req['source'], scratch))
+        asset.write(req['output'])
+        return {}
     if req['operation'] == 'save':
         return save(req, scratch)
     raise ValueError("Unknown operation")

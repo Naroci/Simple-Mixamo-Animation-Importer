@@ -1,5 +1,6 @@
 #include "window.h"
 #include "icons.h"
+#include "files.h"
 #include "combine_panel.h"
 #include "view.h"
 #include "timeline.h"
@@ -11,7 +12,6 @@
 #include <functional>
 
 namespace {
-const QString formats = "Character files (*.fbx *.FBX *.glb *.GLB)";
 class Change : public QUndoCommand {
   public:
     Change(QString label, std::function<void()> apply, std::function<void()> restore)
@@ -77,8 +77,46 @@ Window::Window() {
     outer->setSpacing(7);
     auto *bar = new QHBoxLayout;
     outer->addLayout(bar);
+    auto *recent = new QToolButton;
+    recent->setObjectName("recentModels");
+    recent->setIcon(lineIcon(Icon::Clock));
+    recent->setIconSize({22, 22});
+    recent->setFixedWidth(43);
+    recent->setToolTip("Recent Models");
+    recent->setAccessibleName("Recent Models");
+    recent->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(recent);
+    menu->setObjectName("recentMenu");
+    menu->setToolTipsVisible(true);
+    recent->setMenu(menu);
+    bar->addWidget(recent);
+    recent->setFixedHeight(38);
+    recentButton = recent;
+    connect(menu, &QMenu::aboutToShow, this, [this, menu] {
+        menu->clear();
+        menu->addSection("Recent Models");
+        const auto paths = QSettings().value("files/recent").toStringList();
+        if (paths.isEmpty())
+            menu->addAction("No recent models")->setEnabled(false);
+        QHash<QString, int> names;
+        for (const auto &path : paths)
+            ++names[QFileInfo(path).fileName()];
+        for (const auto &path : paths) {
+            const QFileInfo file(path);
+            QString text =
+                names.value(file.fileName()) > 1 ? QDir::toNativeSeparators(path) : file.fileName();
+            auto *entry = menu->addAction(text.replace("&", "&&"));
+            entry->setData(path);
+            entry->setToolTip(QDir::toNativeSeparators(path));
+            entry->setEnabled(!busy && !composing && file.isFile());
+        }
+    });
+    connect(menu, &QMenu::triggered, this, [this](QAction *entry) {
+        if (entry->data().isValid())
+            openModel(entry->data().toString());
+    });
     auto *open = button("Open Model…", "Open model", bar, [this] {
-        auto p = QFileDialog::getOpenFileName(this, "Open Model", QFileInfo(source).absolutePath(), formats);
+        auto p = chooseFiles(this, "Open Model", QFileInfo(source).absolutePath()).value(0);
         if (!p.isEmpty())
             openModel(p);
     });
@@ -338,6 +376,7 @@ void Window::updateButtons() {
                         : QFileInfo(source).fileName() + (history.isClean() ? "" : " *") + " — ") +
                    "SimpleAnimImport");
     openButton->setEnabled(!composing);
+    recentButton->setEnabled(!composing);
     combineButton->setEnabled(loaded && current >= 0);
     addButton->setEnabled(loaded && !composing);
     saveButton->setEnabled(loaded && !composing);
@@ -509,6 +548,7 @@ void Window::openModel(QString path) {
         history.clear();
         entries.clear();
         source = QFileInfo(path).absoluteFilePath();
+        rememberModel(source);
         if (!base.isEmpty())
             QFile::remove(base);
         base = output;
@@ -524,10 +564,9 @@ void Window::openModel(QString path) {
     }
 }
 void Window::chooseAdd() {
-    QFileDialog dialog(this, "Add Animations", QFileInfo(source).absolutePath(), formats);
-    dialog.setFileMode(QFileDialog::ExistingFiles);
-    if (dialog.exec())
-        add(dialog.selectedFiles());
+    auto paths = chooseFiles(this, "Add Animations", QFileInfo(source).absolutePath(), true);
+    if (!paths.isEmpty())
+        add(paths);
 }
 QJsonObject Window::mappingDialog(const QJsonObject &report, bool &accepted) {
     QDialog dialog(this);
@@ -588,7 +627,7 @@ void Window::add(QStringList paths) {
             while (it.hasNext()) {
                 auto candidate = it.next();
                 auto ext = it.fileInfo().suffix().toLower();
-                if ((ext == "fbx" || ext == "glb") &&
+                if ((ext == "fbx" || ext == "glb" || ext == "gltf") &&
                     QFileInfo(candidate).canonicalFilePath() != QFileInfo(source).canonicalFilePath())
                     batch << candidate;
             }
@@ -760,10 +799,11 @@ bool Window::save(bool exporting) {
         auto ext = profile.currentData().toString();
         QFileDialog dest(this, "Export Character", QFileInfo(source).absolutePath(),
                          "Character (*." + ext + ")");
+        dest.setOption(QFileDialog::DontUseNativeDialog);
         dest.setAcceptMode(QFileDialog::AcceptSave);
         dest.setDefaultSuffix(ext);
         dest.selectFile(QFileInfo(source).completeBaseName() + "-animated." + ext);
-        if (!dest.exec())
+        if (!runPicker(dest))
             return false;
         path = dest.selectedFiles().value(0);
         if (QFileInfo(path).suffix().compare(ext, Qt::CaseInsensitive)) {
