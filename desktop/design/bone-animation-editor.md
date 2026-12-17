@@ -1,0 +1,31 @@
+# Bone animation editor
+
+This design uses the existing viewport, clip library and transport. The mockup shows a proposed editor with illustrative keys, rendered using the P8, the original arm mesh and a reference pose from frame zero of Shoot_1 in Arns_PreEdited_1.glb.
+
+![Editing the right wrist with a rotation gizmo and a timeline](bone-animation-editor-konzept.png)
+
+## Make a clip
+
+1. Choose **New Animation** in the library. Start with the rest pose, the current frame or a copy of a clip. A rig with no clips can start from rest. **Edit as Copy** on any imported, combined or transferred clip goes straight to the third option.
+2. Set a name, length and frame rate. For a new clip, capture the starting pose at frame zero. The first key for a changed channel also records its starting value at zero. Creating a clip from a posed frame must capture every difference from rest.
+3. Click a bone or its mesh surface. The inspector and timeline follow the selection. Use Shift to extend it, Box or Lasso for a region and the bone name search for hidden joints. **F** frames the selection. Middle-drag or Alt-drag orbits, Shift-middle-drag pans, and the wheel zooms.
+4. Move the playhead, pose the model, press **I** or **Insert Key**. This records changed channels, including joints moved by a solver. A diamond beside an individual property sets only that key. **Auto Key** is initially off. When enabled it commits on release. With it off, keep a visible pending pose and offer Key, Discard or Stay before leaving that frame.
+5. Drag, duplicate, copy, paste or delete timeline diamonds. Expand a bone to see position, rotation and scale separately. Preview in a loop. **Match First Pose** copies the start pose to the end explicitly. **Create Clip** commits a new library item in one undoable operation.
+
+For a one-second loop at 30 fps, keep the starting hand pose at 0, turn the wrist at 12, ease back at 24 and copy the starting pose to 30. The final key is at 1.00 s. The loop plays the half-open interval from 0 up to 1.00 s.
+
+## Direct manipulation
+
+- **Rotate** is the default. Drag a ring or press R and constrain with X, Y or Z. **Move** (G) translates a free control. On a connected hand or foot, dragging the tip uses a two-bone inverse kinematics solver with a visible elbow or knee direction control. Preserve segment lengths and show unreachable targets. **Direct offset** deliberately allows local translation. **Scale** (S) defaults to uniform scale.
+- Use local or world axes. Store local pose changes separately from bind transforms. A group transform applies once per selected chain root. Esc cancels a drag. A completed drag is one draft undo step. Reset restores the evaluated pose for an edit or the starting pose for a new clip.
+- Reuse SimpleCut's MoveGizmo drawing and hit testing from desktop/viewport/move_gizmo.cpp with the viewer camera adapter. Radius is 17% of the smaller pane dimension clamped to 34–82 px, stroke 3 px, labels 13 px bold, X #ff4039, Y #37d451 and Z #268aff. Test perspective, edge-on rings and high DPI in each available pane.
+
+## Implementation and checks
+
+Extend Timeline with selectable rows and snapped keys. Use Scene, Clip and Channel for evaluation, View's existing selection for picking and the existing clip writer for output. Store time in seconds, use frames for editing, and show degrees while storing normalized quaternions. Start with stepped and linear interpolation with shortest-path rotation. Preserve untouched imported cubic tracks. For dense source clips, edit a sparse correction layer with identity keys at the bounds of a correction range. Evaluate it over the original before baking only affected tracks. Sample constrained motion between keys, verify contact error and refine where needed.
+
+Verify a blank rig, a copied clip, a cancelled drag, a rotated parent, multi-selection, timeline undo, loop closure and independent source data. Reopen a GLB and an FBX export, compare poses between keys and verify that skin bindings and channel targets survive. These are acceptance checks for future implementation.
+
+The interaction follows [Godot's animation tracks and keys](https://docs.godotengine.org/en/stable/tutorials/animation/introduction.html) and [Blender's pose offsets](https://docs.blender.org/manual/en/3.5/animation/armatures/posing/introduction.html).
+
+The illustration uses a posed rendering of [First Person arms](https://sketchfab.com/3d-models/first-person-arms-e3c42c05b22944e5839deb8e003f0987) by [DJMaesen](https://sketchfab.com/bumstrum), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
