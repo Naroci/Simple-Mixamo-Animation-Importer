@@ -1,8 +1,18 @@
 # Transfer motion between rigs
 
-The two views show actual reference geometry. The source is Idle_Unsil at zero. The target combines the original arm mesh and P8 parts aligned to a prepared grip. It is a calibration preview. The proposed transfer and IK pipeline still needs implementation.
+The two views show actual reference geometry. The source is Idle_Unsil at zero. The target combines the original arm mesh and P8 parts aligned to a prepared grip. This clip holds one pose for 1.25 seconds. Both keys of all 135 source channels have identical values.
 
 ![Transfer Motion review with source and target hands marked](bone-transfer-konzept.png)
+
+## Live preview
+
+Enable **Live Preview** by default. Every change to a role, axis, hand swap or reference offset re-evaluates the target at the current source time. Update its joints, skin and rigid parts together, even while paused. Keep the playhead and cameras stable. The active pair is cyan. **Bones** toggles the overlay. Hold **Show original** to compare the unmodified target at the same camera angle. Release to return to the draft.
+
+When a mapping is incomplete, keep evaluating independent chains, restore unresolved branches to their reference pose and highlight the missing anchor. Invalidate previous asynchronous results when the draft changes. **Create Clips** bakes the same evaluation that drives preview. **Cancel** drops the draft.
+
+![Synchronized Shoot.1_Unsil sample with mapped arm motion and the P8](bone-transfer-preview.gif)
+
+The animation is an offline feasibility sample at 24 fps, with a short hold before replay. It uses a manually confirmed grip-side swap, the prepared P8 calibration, mirrored wrist deltas, a two-segment arm solve with shoulder compensation and separate slide and trigger transforms. Fingers retain the calibrated grip. This example demonstrates paired motion. The interactive dialog, general matching and individual finger transfer remain proposed work.
 
 ## User flow
 
