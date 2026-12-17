@@ -20,7 +20,11 @@ Pass a model filename to open it at launch. Keep the adjacent `io/` directory wi
 
 The toolbar contains recent models, file operations, undo, redo, the current file and the view switch. An asterisk marks unsaved changes. On narrow windows, hover over the icons for their labels. The file picker remembers folders and lists local places and mounted devices.
 
-Use **Clips**, **Animation Editor**, **Transfer Motion** or **In Place** below the toolbar. Each workspace uses the open model. Create a clip to add it to the library, then save or export from **Clips**. Cancelling a draft leaves the library unchanged.
+Open **Workspace** next to **Single** and **Quad View**. Choose **Clips**, **Animation Editor**, **Transfer Motion** or **In Place**. The toolbar shows the current workspace and the menu marks it with a check. You can also use the arrow keys to move between tiles, Enter to select and Esc to close the menu.
+
+Each workspace uses the open model. Create a clip to add it to the library, then save or export from **Clips**. Cancelling a draft leaves the library unchanged.
+
+![The Workspace menu with Clips selected](docs/workspace-menu.png)
 
 Choose **Quad View** or press Ctrl+Alt+Q for Top, Perspective, Front and Right. The three orthographic cameras use world axes. Panning and zooming in one of them updates the other two. All four panes share the pose and selection. The viewer, clip combination, pose editor and In Place support Quad View. Transfer Motion has a dedicated source and target pair.
 
