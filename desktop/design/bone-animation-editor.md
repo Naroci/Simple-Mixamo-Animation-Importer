@@ -16,9 +16,15 @@ For a one-second loop at 30 fps, keep the starting hand pose at 0, turn the wris
 
 ## Direct manipulation
 
+![Move, Rotate and Scale at the same wrist pivot](bone-transform-tools.png)
+
+Draw tapered octahedral bones with shaded faces, round joints and dark outlines. Use cyan for the active bone and silver for the rest. **In Front** shows joints through the mesh. **Selected chain** keeps overlapping fingers and the other arm out of the way. Both controls affect display only.
+
+Use the same joint pivot for all three tools. Move uses arrowheads and plane handles, Rotate uses three colored rings with subdued rear arcs and a white view ring, and Scale uses square handles. Keep the active bone visible underneath. Match the illustrated Blender-style axis palette across all three tools.
+
 - **Rotate** is the default. Drag a ring or press R and constrain with X, Y or Z. **Move** (G) translates a free control. On a connected hand or foot, dragging the tip uses a two-bone inverse kinematics solver with a visible elbow or knee direction control. Preserve segment lengths and show unreachable targets. **Direct offset** deliberately allows local translation. **Scale** (S) defaults to uniform scale.
 - Use local or world axes. Store local pose changes separately from bind transforms. A group transform applies once per selected chain root. Esc cancels a drag. A completed drag is one draft undo step. Reset restores the evaluated pose for an edit or the starting pose for a new clip.
-- Reuse SimpleCut's MoveGizmo drawing and hit testing from desktop/viewport/move_gizmo.cpp with the viewer camera adapter. Radius is 17% of the smaller pane dimension clamped to 34–82 px, stroke 3 px, labels 13 px bold, X #ff4039, Y #37d451 and Z #268aff. Test perspective, edge-on rings and high DPI in each available pane.
+- Adapt SimpleCut's MoveGizmo projection and hit testing from desktop/viewport/move_gizmo.cpp to the pose handles. Radius is 17% of the smaller pane dimension clamped to 34–82 px, stroke 3 px, labels 13 px bold, X #f45168, Y #8cce43 and Z #4595ff. Test perspective, edge-on rings and high DPI in each available pane.
 
 ## Implementation and checks
 
