@@ -35,6 +35,10 @@ class Window : public QMainWindow {
 
   private:
     void beginCombination();
+    void editAnimation(bool copy);
+    QString writeClips(const QString &input, const std::vector<Clip> &clips);
+    void publishClips(const QString &input, const std::vector<Clip> &clips);
+    QPushButton *newClip, *editClip;
     void leaveCombination();
     void updateCombination();
     void updateMask();

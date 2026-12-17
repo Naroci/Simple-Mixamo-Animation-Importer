@@ -1,4 +1,5 @@
 #include "window.h"
+#include "editor.h"
 #include "icons.h"
 #include "files.h"
 #include "combine_panel.h"
@@ -276,6 +277,10 @@ Window::Window() {
     deleteButton->setShortcut(QKeySequence::Delete);
     renameButton->setIcon(lineIcon(Icon::Rename));
     deleteButton->setIcon(lineIcon(Icon::Delete));
+    newClip = button("New Animation…", "New animation", side, [this] { editAnimation(false); });
+    newClip->setIcon(lineIcon(Icon::Add));
+    editClip = button("Edit as Copy…", "Edit as copy", side, [this] { editAnimation(true); });
+    editClip->setIcon(lineIcon(Icon::Rename));
     combineButton = button("Combine Clips…", "Combine clips", side, [this] { beginCombination(); });
     sidePages = new QStackedWidget;
     sidePages->addWidget(panel);
@@ -388,6 +393,8 @@ void Window::updateButtons() {
                    "SimpleAnimImport");
     openButton->setEnabled(!composing);
     recentButton->setEnabled(!composing);
+    newClip->setEnabled(loaded && !composing);
+    editClip->setEnabled(loaded && current >= 0 && !composing);
     combineButton->setEnabled(loaded && current >= 0);
     addButton->setEnabled(loaded && !composing);
     saveButton->setEnabled(loaded && !composing);
@@ -858,4 +865,105 @@ void Window::dropEvent(QDropEvent *e) {
     }
     if (!paths.isEmpty())
         add(paths);
+}
+
+QString Window::writeClips(const QString &input, const std::vector<Clip> &clips) {
+    QJsonArray staged;
+    std::vector<std::unique_ptr<QTemporaryFile>> files;
+    for (const Clip &clip : clips) {
+        auto file = std::make_unique<QTemporaryFile>(temp.filePath("clip-XXXXXX"));
+        if (!file->open())
+            throw std::runtime_error("Cannot stage animation");
+        auto tracks = writeClipTracks(*file, clip);
+        if (!file->flush())
+            throw std::runtime_error("Cannot flush animation");
+        file->close();
+        staged.append(QJsonObject{{"samples", file->fileName()}, {"name", clip.name}, {"tracks", tracks}});
+        files.push_back(std::move(file));
+    }
+    auto output = tempFile();
+    job({{"operation", "combine"}, {"base", input}, {"output", output}, {"clips", staged}},
+        "Creating animation clips…");
+    return output;
+}
+void Window::publishClips(const QString &input, const std::vector<Clip> &clips) {
+    if (clips.empty())
+        return;
+    auto output = writeClips(input, clips);
+    auto loaded = std::make_shared<Scene>(Scene::read(output));
+    int focus = scene->clips.size();
+    if (loaded->clips.size() != focus + clips.size())
+        throw std::runtime_error("Unexpected number of clips");
+    auto next = entries;
+    for (int i = 0; i < int(clips.size()); i++)
+        next.push_back({focus + i, clips[i].name});
+    if (input == base) {
+        QFile::remove(base);
+        base = output;
+        scene = loaded;
+        view->setScene(scene, false);
+        search->clear();
+        edit(std::move(next), focus, "Create animation");
+        play(true);
+        return;
+    }
+    // A transfer can add meshes. Swap complete working documents on undo and redo.
+    struct Document {
+        QString file;
+        std::shared_ptr<Scene> model;
+        std::vector<Entry> items;
+        int selected;
+    };
+    auto other = std::make_shared<Document>(Document{output, loaded, next, focus});
+    auto swapDocument = [this, other] {
+        play(false);
+        std::swap(base, other->file);
+        std::swap(scene, other->model);
+        std::swap(entries, other->items);
+        int index = std::exchange(other->selected, current);
+        view->setScene(scene, true);
+        search->clear();
+        refresh(index);
+        view->frame();
+    };
+    history.push(new Change("Transfer motion and parts", swapDocument, swapDocument));
+    play(true);
+}
+void Window::editAnimation(bool copy) {
+    if (!scene || busy || composing)
+        return;
+    QScopedValueRollback guard(busy, true);
+    bool playing = timer.isActive();
+    play(false);
+    QStringList names;
+    for (auto &entry : entries)
+        names << entry.name;
+    Clip initial;
+    initial.duration = 1;
+    if (!copy && current >= 0) {
+        bool ok = false;
+        QStringList options = {"Rest pose", "Current frame", "Copy selected clip"};
+        auto option = QInputDialog::getItem(this, "New Animation", "Start from", options, 0, false, &ok);
+        if (!ok) {
+            play(playing);
+            return;
+        }
+        copy = option == options[2];
+        if (option == options[1]) {
+            for (auto &ch : scene->clips[current].channels) {
+                auto v = ch.sample(timeline->seconds + scene->clips[current].start);
+                initial.channels.push_back({ch.node, ch.path, "LINEAR", {0}, {v}});
+            }
+        }
+    }
+    if (copy && current >= 0)
+        initial = scene->clips[current];
+    QSet<QString> used;
+    for (auto &n : names)
+        used.insert(n.toCaseFolded());
+    initial.name = uniqueName(copy ? list->currentItem()->text() + " Copy" : "New Animation", used);
+    Editor editor(this, std::make_shared<Scene>(*scene), std::move(initial), names);
+    editor.create = [this](const Clip &clip) { publishClips(base, {clip}); };
+    if (!editor.exec())
+        play(playing);
 }

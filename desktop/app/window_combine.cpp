@@ -123,23 +123,9 @@ void Window::createCombination() {
             QMessageBox::information(this, "Create Clip", "A clip already uses this name.");
             return;
         }
-    auto output = tempFile();
     try {
         QScopedValueRollback guard(busy, true);
-        QTemporaryFile samples(temp.filePath("clip-XXXXXX"));
-        if (!samples.open())
-            throw std::runtime_error("Cannot create a temporary animation file");
-        auto tracks = writeClipTracks(samples, combined);
-        if (!samples.flush())
-            throw std::runtime_error("Cannot finish staging the combined animation");
-        samples.close();
-        job({{"operation", "combine"},
-             {"base", base},
-             {"output", output},
-             {"samples", samples.fileName()},
-             {"name", combined.name},
-             {"tracks", tracks}},
-            "Creating " + combined.name + "…");
+        auto output = writeClips(base, {combined});
         int index = scene->clips.size();
         auto next = entries;
         next.push_back({index, combined.name});
@@ -152,7 +138,7 @@ void Window::createCombination() {
         edit(std::move(next), index, "Create combined clip");
         play(true);
     } catch (const std::exception &e) {
-        QFile::remove(output);
+
         QMessageBox::warning(this, "Create Clip", QString::fromUtf8(e.what()));
     }
 }

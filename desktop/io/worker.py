@@ -142,6 +142,13 @@ def append_tracks(asset, req):
     offset = 0
     samples = np.fromfile(req['samples'], dtype='<f4')
     for track in req['tracks']:
+        node = asset.doc['nodes'][track['node']]
+        if 'matrix' in node:
+            from retarget import trs
+            position, rotation, scale = trs(node).decompose()
+            node.pop('matrix')
+            node.update(translation=list(position), rotation=[rotation.x,rotation.y,rotation.z,rotation.w],
+                        scale=list(scale))
         count = track['keys']
         path, mode = track['path'], track['interpolation']
         width = 4 if path == 'rotation' else 3
