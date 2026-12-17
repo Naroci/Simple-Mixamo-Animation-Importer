@@ -64,6 +64,8 @@ class Scene {
     int hips = -1;
     QVector3D facing;
     void measure();
+    std::vector<Pose> sample(const Clip *clip,float seconds) const;
+    void apply(const std::vector<Pose> &pose);
     void evaluate(int clip, float seconds);
     void evaluate(const Clip *clip, float seconds);
     std::vector<Node> nodes;

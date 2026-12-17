@@ -15,6 +15,13 @@ class View : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
     void setScene(std::shared_ptr<Scene> loaded, bool fit);
     void setPose(int index, double seconds);
     void frame();
+    void frameJoint(int joint);
+    QMatrix4x4 cameraMatrix() const;
+    float pixelScale(QVector3D pivot) const;
+    bool poseBones = false, inFront = true, chain = false;
+    QString paneName;
+    std::function<void(View &, QPainter &)> overlayDraw;
+    std::function<bool(View &, QEvent *)> toolEvent;
     void changeClip(int index);
     void changeClip(const Clip *clip);
     enum class SelectionTool { Point, Box, Lasso };
@@ -49,7 +56,9 @@ class View : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
     }
 
   private:
-    QMatrix4x4 cameraMatrix() const;
+    friend class ViewGrid;
+    bool orthographic = false;
+    std::function<void()> synchronize, sideNavigation;
     QPolygonF selectionShape() const;
     QSet<int> meshHits(const QPolygonF &shape, bool point);
     QSet<int> boneHits(const QPolygonF &shape, bool point) const;

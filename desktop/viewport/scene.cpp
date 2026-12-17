@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "pose.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -130,6 +131,7 @@ Scene Scene::read(const QString &path) {
             require(a.size() == 16, "Invalid node matrix");
             for (int j = 0; j < 16; ++j)
                 n.local.data()[j] = a[j].toDouble();
+            n.rest = decompose(n.local);
         }
         for (auto child : ob["children"].toArray())
             s.nodes.at(child.toInt()).parent = i;
@@ -299,13 +301,16 @@ QVector4D Channel::sample(float t) const {
 void Scene::evaluate(int clip, float seconds) {
     evaluate(clip >= 0 && clip < int(clips.size()) ? &clips[clip] : nullptr, seconds);
 }
-void Scene::evaluate(const Clip *clip, float seconds) {
+void Scene::evaluate(const Clip *clip, float seconds) { apply(sample(clip, seconds)); }
+std::vector<Pose> Scene::sample(const Clip *clip, float seconds) const {
     std::vector<Pose> pose;
     pose.reserve(nodes.size());
     for (auto &n : nodes)
         pose.push_back(n.rest);
     if (clip) {
         for (auto &c : clip->channels) {
+            if (c.time.empty())
+                continue;
             auto v = c.sample(seconds + clip->start);
             if (c.path == Property::Rotation)
                 pose[c.node].rotation = quaternion(v).normalized();
@@ -315,14 +320,15 @@ void Scene::evaluate(const Clip *clip, float seconds) {
                 pose[c.node].position = v.toVector3D();
         }
     }
+    return pose;
+}
+void Scene::apply(const std::vector<Pose> &pose) {
     for (int i : order) {
         auto &n = nodes[i];
-        auto m = n.local;
-        if (!n.matrix) {
-            m.translate(pose[i].position);
-            m.rotate(pose[i].rotation);
-            m.scale(pose[i].scale);
-        }
+        auto m = n.matrix && pose[i].position == n.rest.position && pose[i].rotation == n.rest.rotation &&
+                         pose[i].scale == n.rest.scale
+                     ? n.local
+                     : matrixOf(pose[i]);
         n.world = n.parent < 0 ? m : nodes[n.parent].world * m;
     }
 }

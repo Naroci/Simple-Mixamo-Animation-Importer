@@ -1,4 +1,5 @@
 #include "view.h"
+#include "pose.h"
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
@@ -32,6 +33,8 @@ layout(location=4) in vec4 weights;
 uniform mat4 vp, model;
 uniform samplerBuffer bones;
 uniform bool skinned;
+uniform int partId;
+uniform bool partSelected;
 out vec3 n; out vec2 texcoord; out float influence;
 out vec4 vertexWeights; flat out ivec4 vertexJoints;
 mat4 joint(int i){int k=5*i;return mat4(texelFetch(bones,k),texelFetch(bones,k+1),texelFetch(bones,k+2),texelFetch(bones,k+3));}
@@ -50,6 +53,7 @@ void main(){
         }
         m/=dot(weights,vec4(1));
     }
+    if(!skinned && partId>=0){vertexJoints.x=partId;vertexWeights.x=1;influence=partSelected?1:0;}
     n=transpose(inverse(mat3(m)))*normal; texcoord=uv;
     gl_Position=vp*m*vec4(position,1);
 })";
@@ -165,8 +169,14 @@ View::View(QWidget *parent) : QOpenGLWidget(parent) {
             painter.drawLine(origin, tip);
             painter.drawText(tip + QPointF(2, -2), QString("XYZ").mid(i, 1));
         }
-        if (editingMask)
+        if (editingMask && scene)
             paintSelection(painter);
+        if (overlayDraw && scene)
+            overlayDraw(*this, painter);
+        if (!paneName.isEmpty()) {
+            painter.setPen(Qt::white);
+            painter.drawText(13, 22, paneName);
+        }
         if (!scene) {
             painter.setPen(QColor("#d3dbe6"));
             painter.drawText(rect(), Qt::AlignCenter, "Open a model or drop an FBX or GLB here");
@@ -238,8 +248,7 @@ void View::setScene(std::shared_ptr<Scene> loaded, bool fit) {
             yaw = qRadiansToDegrees(std::atan2(forward.x(), forward.z())) + 34.f;
         frame();
     }
-    overlay->update();
-    update();
+    refreshMask();
 }
 void View::changeClip(int index) {
     if (!scene)
@@ -259,7 +268,26 @@ void View::changeClip(const Clip *clip) {
 void View::setPose(int index, double seconds) {
     if (scene)
         scene->evaluate(index, seconds);
-    update();
+    refreshMask();
+}
+void View::frameJoint(int joint) {
+    if (!scene || joint < 0) {
+        frame();
+        return;
+    }
+    target = origin(scene->nodes.at(joint).world);
+    if (scene->hips >= 0) {
+        auto d = origin(scene->nodes[scene->hips].world) - clipOrigin;
+        target -= QVector3D(d.x(), 0, d.z());
+    }
+    int parent = scene->nodes[joint].parent;
+    distance =
+        parent < 0
+            ? extent
+            : std::max(extent * .1f,
+                       (origin(scene->nodes[parent].world) - origin(scene->nodes[joint].world)).length() *
+                           4.f);
+    refreshMask();
 }
 void View::frame() {
     if (scene) {
@@ -275,7 +303,7 @@ void View::frame() {
         distance = 1.5f * std::max(size.y(), std::max(size.x(), size.z()) / aspect) + 0.5f * size.z();
         distance = std::max(distance, extent * 0.6f);
     }
-    update();
+    refreshMask();
 }
 void View::upload() {
     clear();
@@ -385,7 +413,7 @@ void View::paintGL() {
                 outlineProgram.release();
             }
         }
-        if (bones && !editingMask) {
+        if ((bones && !editingMask) || (poseBones && editingMask && !meshMask && !inFront)) {
             std::vector<QVector3D> segments;
             for (auto &skin : scene->skins)
                 for (int j : skin.joints) {
@@ -395,7 +423,8 @@ void View::paintGL() {
                     segments.push_back(scene->nodes[parent].world.column(3).toVector3D());
                     segments.push_back(scene->nodes[j].world.column(3).toVector3D());
                 }
-            glDisable(GL_DEPTH_TEST);
+            if (inFront)
+                glDisable(GL_DEPTH_TEST);
             drawLines(segments, vp, {0.25f, 0.82f, 1, 1});
         }
     }
@@ -418,6 +447,8 @@ void View::renderMeshes(QOpenGLShaderProgram &shader, const QMatrix4x4 &vp, bool
         shader.setUniformValue("model", scene->nodes[p.node].world);
         bool skinned = p.skin >= 0 && p.skin < int(scene->skins.size());
         shader.setUniformValue("skinned", skinned);
+        shader.setUniformValue("partId", poseBones ? p.node : -1);
+        shader.setUniformValue("partSelected", editingMask && meshMask && selectedBones.contains(p.node));
         if (skinned) {
             auto &skin = scene->skins[p.skin];
             std::vector<float> palette;
@@ -448,10 +479,19 @@ void View::renderMeshes(QOpenGLShaderProgram &shader, const QMatrix4x4 &vp, bool
     glBindVertexArray(0);
     shader.release();
 }
+float View::pixelScale(QVector3D pivot) const {
+    float depth = orthographic ? distance : (cameraMatrix() * QVector4D(pivot, 1)).w();
+    return 2 * depth * std::tan(qDegreesToRadians(21.f)) / std::max(1, height());
+}
 QMatrix4x4 View::cameraMatrix() const {
     QMatrix4x4 proj, cam;
-    proj.perspective(42, float(width()) / std::max(1, height()),
-                     std::max(extent * 0.00001f, distance * 0.001f), distance + extent * 60);
+    if (orthographic) {
+        float half = distance * std::tan(qDegreesToRadians(21.f)),
+              halfWidth = half * width() / std::max(1, height());
+        proj.ortho(-halfWidth, halfWidth, -half, half, -extent * 60, distance + extent * 60);
+    } else
+        proj.perspective(42, float(width()) / std::max(1, height()),
+                         std::max(extent * 0.00001f, distance * 0.001f), distance + extent * 60);
     auto direction = back(yaw, pitch);
     auto center = target;
     if (scene && scene->hips >= 0) {
@@ -466,6 +506,8 @@ void View::setPreview(const Clip &clip, double time) {
     refreshMask();
 }
 void View::refreshMask() {
+    if (synchronize)
+        synchronize();
     overlay->update();
     update();
 }
@@ -493,7 +535,7 @@ void View::mouseMoveEvent(QMouseEvent *e) {
     previous = e->position();
     if (!(e->buttons() & (Qt::MiddleButton | Qt::LeftButton)))
         return;
-    if (panTool || e->modifiers().testFlag(Qt::ShiftModifier)) {
+    if (orthographic || panTool || e->modifiers().testFlag(Qt::ShiftModifier)) {
         auto right = QVector3D::crossProduct({0, 1, 0}, back(yaw, pitch)).normalized();
         auto up = QVector3D::crossProduct(back(yaw, pitch), right);
         target += (-right * delta.x() + up * delta.y()) * (0.77f * distance / std::max(height(), 1));
@@ -502,6 +544,8 @@ void View::mouseMoveEvent(QMouseEvent *e) {
         pitch = std::clamp(pitch + float(delta.y()) * 0.4f, -89.f, 89.f);
         overlay->update();
     }
+    if (sideNavigation)
+        sideNavigation();
     refreshMask();
 }
 void View::wheelEvent(QWheelEvent *e) {
@@ -509,6 +553,7 @@ void View::wheelEvent(QWheelEvent *e) {
         return;
     distance = std::clamp(distance * float(std::pow(1.2, -e->angleDelta().y() / 120.)), extent * 0.01f,
                           extent * 1000);
-    update();
-    overlay->update();
+    if (sideNavigation)
+        sideNavigation();
+    refreshMask();
 }

@@ -15,6 +15,17 @@ std::vector<View::JointLine> View::projectedBones() const {
     for (const auto &skin : scene->skins)
         for (int j : skin.joints)
             joints.insert(j);
+    QSet<int> visible;
+    if (chain && !selectedBones.empty()) {
+        for (int i : selectedBones)
+            for (int j = i; j >= 0; j = scene->nodes[j].parent)
+                visible.insert(j);
+        QSet<int> below = selectedBones;
+        for (int j : scene->order)
+            if (below.contains(scene->nodes[j].parent))
+                below.insert(j);
+        visible.unite(below);
+    }
     auto clip = [&](int j) { return vp * scene->nodes[j].world.column(3); };
     auto project = [&](QVector4D c) {
         return QPointF((1 + c.x() / c.w()) * width() / 2, (1 - c.y() / c.w()) * height() / 2);
@@ -23,7 +34,7 @@ std::vector<View::JointLine> View::projectedBones() const {
     QSet<int> hasChild;
     for (int j : joints) {
         int p = scene->nodes[j].parent;
-        if (!joints.contains(p))
+        if (!joints.contains(p) || (!visible.empty() && !visible.contains(j)))
             continue;
         auto a = clip(p), b = clip(j);
         if (a.w() <= 0 || b.w() <= 0)
@@ -33,7 +44,7 @@ std::vector<View::JointLine> View::projectedBones() const {
     }
     for (int j : joints) {
         auto a = clip(j);
-        if (!hasChild.contains(j) && a.w() > 0)
+        if ((visible.empty() || visible.contains(j)) && !hasChild.contains(j) && a.w() > 0)
             lines.push_back({j, {project(a), project(a)}, a.z() / a.w()});
     }
     std::sort(lines.begin(), lines.end(), [](auto &a, auto &b) { return a.depth > b.depth; });
@@ -52,12 +63,53 @@ QPolygonF View::selectionShape() const {
         return QPolygonF(QRectF(stroke.first(), stroke.last()).normalized());
     return stroke;
 }
+namespace {
+void drawBone(QPainter &p, QLineF line, bool active) {
+    auto a = line.p1(), b = line.p2();
+    double len = line.length(), r = std::clamp(len * .11, 2., 11.);
+    QColor edge(active ? "#57e7ff" : "#d8dfe6"), dark("#162232");
+    if (len > 3) {
+        QPointF dir = (b - a) / len, side(-dir.y(), dir.x());
+        QPointF base = a + dir * std::min(len * .29, r * 2.15), l = base - side * r, h = base + side * r,
+                peak = base + dir * r * .6 - side * r * .15;
+        p.setPen(QPen(dark, 3));
+        p.setBrush(dark);
+        p.drawPolygon(QPolygonF{a, l, b, h});
+        auto face = [&](QPointF x, QPointF y, QPointF z, QColor c) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawPolygon(QPolygonF{x, y, z});
+        };
+        face(a, l, peak, active ? "#abf7ff" : "#edf1f4");
+        face(a, h, peak, active ? "#229dc9" : "#9aa8b7");
+        face(l, peak, b, active ? "#41dafa" : "#c2cad2");
+        face(h, peak, b, active ? "#008cc0" : "#697a8a");
+        p.setPen(QPen(edge, active ? 1.5 : .7));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolygon(QPolygonF{a, l, b, h});
+    }
+    auto size = std::clamp(r * .45, 2., 5.);
+    for (auto point : {a, b}) {
+        QRadialGradient color(point - QPointF(.3, .3) * size, size * 1.6);
+        color.setColorAt(0, Qt::white);
+        color.setColorAt(.6, edge);
+        color.setColorAt(1, dark);
+        p.setPen(QPen(dark, 1));
+        p.setBrush(color);
+        p.drawEllipse(point, size, size);
+    }
+}
+} // namespace
 void View::paintSelection(QPainter &p) {
     if (!scene)
         return;
-    if (!meshMask) {
+    if (!meshMask && inFront) {
         for (const auto &s : projectedBones()) {
             bool on = selectedBones.contains(s.joint);
+            if (poseBones) {
+                drawBone(p, s.line, on);
+                continue;
+            }
             QColor tint = on ? QColor("#23d4ff") : QColor("#c1c7cf");
             p.setPen(QPen(QColor(15, 19, 24, 180), on ? 5 : 3));
             p.drawLine(s.line);
@@ -177,12 +229,19 @@ void View::mouseReleaseEvent(QMouseEvent *e) {
         shape = {e->position()};
     if (!shape.isEmpty() && (point || shape.size() >= 3)) {
         auto hits = meshMask ? meshHits(shape, point) : boneHits(shape, point);
+        if (poseBones && !meshMask && hits.empty() && point)
+            hits = meshHits(shape, point);
         if (picked)
             picked(hits, e->modifiers(), point);
     }
     cancelGesture();
 }
 bool View::event(QEvent *e) {
+    if (toolEvent &&
+        (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonRelease ||
+         e->type() == QEvent::MouseMove || e->type() == QEvent::KeyPress) &&
+        toolEvent(*this, e))
+        return true;
     if (e->type() == QEvent::ToolTip && editingMask && !meshMask && scene && !draggingMask) {
         auto *help = static_cast<QHelpEvent *>(e);
         auto hits = boneHits(QPolygonF{QPointF(help->pos())}, true);
@@ -196,7 +255,7 @@ bool View::event(QEvent *e) {
 }
 void View::keyPressEvent(QKeyEvent *e) {
     if (editingMask && !draggingMask && e->key() == Qt::Key_F) {
-        frame();
+        frameJoint(poseBones && !selectedBones.empty() ? *selectedBones.begin() : -1);
         e->accept();
         return;
     }

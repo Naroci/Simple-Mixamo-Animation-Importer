@@ -231,6 +231,20 @@ int main(int argc, char **argv) {
         click("Start of clip");
         click("Box selection");
         drag(*viewer, {point(.39, .33), point(.58, .61)});
+        click("Quad View");
+        QTest::qWait(150);
+        auto panes = w.findChildren<QOpenGLWidget *>();
+        check(panes.size() == 4, "Missing quad view");
+        for (auto *pane : panes) {
+            auto *v = static_cast<View *>(pane);
+            check(v->isVisible() && v->isValid() && !v->projectedBones().empty(), "Invalid quad projection");
+            drag(*v, {QPoint(2, 2), QPoint(v->width() - 2, v->height() - 2)});
+            check(!viewer->selectedBones.isEmpty() && v->selectedBones == viewer->selectedBones,
+                  "Quad selection failed");
+        }
+        click("Single");
+        QTest::qWait(70);
+        drag(*viewer, {point(.39, .33), point(.58, .61)});
         auto selected = viewer->selectedBones;
         check(!selected.isEmpty(), "No mesh joints selected");
         click("Select bones on the skeleton");

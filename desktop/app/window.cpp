@@ -3,6 +3,7 @@
 #include "files.h"
 #include "combine_panel.h"
 #include "view.h"
+#include "view_grid.h"
 #include "timeline.h"
 #include <QtWidgets>
 #include <QJsonDocument>
@@ -138,15 +139,23 @@ Window::Window() {
     bar->addStretch();
     auto *split = new QSplitter;
     outer->addWidget(split, 1);
-    view = new View;
-    split->addWidget(view);
+    auto *viewer = new ViewGrid;
+    viewer->addControls(bar);
+    view = viewer->main;
+    split->addWidget(viewer);
     auto *tools = new QWidget(view);
     tools->setStyleSheet("background:transparent;");
     auto *row = new QHBoxLayout(tools);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(3);
-    auto *orbit = button("", "Orbit", row, [this] { view->panTool = false; });
-    auto *pan = button("", "Pan", row, [this] { view->panTool = true; });
+    auto *orbit = button("", "Orbit", row, [this] {
+        view->panTool = false;
+        view->refreshMask();
+    });
+    auto *pan = button("", "Pan", row, [this] {
+        view->panTool = true;
+        view->refreshMask();
+    });
     auto *modes = new QButtonGroup(this);
     for (auto *b : {orbit, pan}) {
         b->setCheckable(true);
@@ -155,10 +164,10 @@ Window::Window() {
     orbit->setChecked(true);
     auto *skeleton = button("", "Show skeleton", row, [this] {
         view->bones = !view->bones;
-        view->update();
+        view->refreshMask();
     });
     skeleton->setCheckable(true);
-    auto *frame = button("", "Frame model", row, [this] { view->frame(); });
+    auto *frame = button("", "Frame model", row, [viewer] { viewer->frameAll(); });
     frame->setShortcut(QKeySequence("F"));
     for (auto [b, icon] : {std::pair(orbit, Icon::Orbit), std::pair(pan, Icon::Pan),
                            std::pair(skeleton, Icon::Skeleton), std::pair(frame, Icon::Frame)}) {
@@ -195,6 +204,8 @@ Window::Window() {
         addToggle(displayGroup, "Mesh", "Select on the visible mesh", [setDisplay] { setDisplay(true); });
     auto *bones =
         addToggle(displayGroup, "Bones", "Select bones on the skeleton", [setDisplay] { setDisplay(false); });
+    mesh->setIcon(lineIcon(Icon::Mesh));
+    bones->setIcon(lineIcon(Icon::Skeleton));
     view->meshMask = QSettings().value("combine/meshMask", true).toBool();
     (view->meshMask ? mesh : bones)->setChecked(true);
     selectionBar->addSpacing(7);

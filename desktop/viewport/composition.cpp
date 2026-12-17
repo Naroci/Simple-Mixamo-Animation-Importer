@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "pose.h"
 #include <bit>
 #include <QIODevice>
 #include <QJsonArray>
@@ -56,6 +57,12 @@ void appendWord(QByteArray &bytes, quint32 value) {
 }
 void appendFloat(QByteArray &bytes, float value) { appendWord(bytes, std::bit_cast<quint32>(value)); }
 } // namespace
+
+void ensureSpan(Clip &clip) {
+    std::erase_if(clip.channels, [](const Channel &ch) { return ch.time.empty(); });
+    if (!clip.channels.empty())
+        extendEndpoints(clip.channels.front(), clip.duration);
+}
 
 Clip combineClips(const std::vector<Clip> &clips, int base, const std::vector<MotionLayer> &layers) {
     const auto &basis = clips.at(base);
