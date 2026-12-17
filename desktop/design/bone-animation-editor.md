@@ -9,10 +9,23 @@ This design uses the existing viewport, clip library and transport. The mockup s
 1. Choose **New Animation** in the library. Start with the rest pose, the current frame or a copy of a clip. A rig with no clips can start from rest. **Edit as Copy** on any imported, combined or transferred clip goes straight to the third option.
 2. Set a name, length and frame rate. For a new clip, capture the starting pose at frame zero. The first key for a changed channel also records its starting value at zero. Creating a clip from a posed frame must capture every difference from rest.
 3. Click a bone or its mesh surface. The inspector and timeline follow the selection. Use Shift to extend it, Box or Lasso for a region and the bone name search for hidden joints. **F** frames the selection. Middle-drag or Alt-drag orbits, Shift-middle-drag pans, and the wheel zooms.
-4. Move the playhead, pose the model, press **I** or **Insert Key**. This records changed channels, including joints moved by a solver. A diamond beside an individual property sets only that key. **Auto Key** is initially off. When enabled it commits on release. With it off, keep a visible pending pose and offer Key, Discard or Stay before leaving that frame.
+4. Move the playhead, pose the model and press **I** or **Insert Key**. With a property selected, this sets a key for that track. With the bone selected, it records changed channels for that pose, including joints moved by a solver. **Auto Key** is initially off. When enabled it commits on release. With it off, keep a visible pending pose and offer Key, Discard or Stay before leaving that frame.
 5. Drag, duplicate, copy, paste or delete timeline diamonds. Expand a bone to see position, rotation and scale separately. Preview in a loop. **Match First Pose** copies the start pose to the end explicitly. **Create Clip** commits a new library item in one undoable operation.
 
 For a one-second loop at 30 fps, keep the starting hand pose at 0, turn the wrist at 12, ease back at 24 and copy the starting pose to 30. The final key is at 1.00 s. The loop plays the half-open interval from 0 up to 1.00 s.
+
+## Property tracks
+
+![Selecting wrist rotation, inserting a key at frame 12 and dragging it to frame 15](property-tracks.gif)
+
+Each bone or object owns a collapsible row. **Add Track** picks a bone or object and its first property. The **+** on an existing row lists Position, Rotation and Scale. Selecting an existing property reveals and focuses it. For example, the wrist can show all three properties while Schlitten needs only Position.
+
+- Click a property name to select the corresponding viewport object and tool. The timeline footer shows its editable X, Y and Z values at the playhead. The inspector highlights the same property. Each property has its own interpolation setting and keys.
+- Click the diamond next to a property to insert or update its value at the playhead. An empty diamond indicates that there is no key there. Double-clicking a free spot in a child track inserts a key at the snapped time. Clicking a key selects that property and seeks to the key.
+- Dragging a property key changes its time on that track alone. Hollow diamonds on the parent summarize all keyed times. Drag a parent diamond to move all child keys at that time together. Preserve their relative spacing during multi-selection and undo the move as one action. Preview collisions and require an explicit choice before replacing existing keys.
+- Collapsing a row or filtering the list changes visibility only. Keep the time ruler and names fixed while scrolling. Use a stable node identifier and property for track identity, including when two nodes have the same display name.
+
+The timeline follows the separate [3D transform tracks in Godot](https://docs.godotengine.org/en/stable/tutorials/animation/animation_track_types.html). The parent summaries and viewport tool selection are specific to this proposal.
 
 ## Direct manipulation
 
