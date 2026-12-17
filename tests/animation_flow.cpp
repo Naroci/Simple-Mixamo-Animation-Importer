@@ -44,7 +44,6 @@ int main(int argc, char **argv) {
     });
     watch.start(50);
     QString root = QString::fromLocal8Bit(argv[1]);
-    auto model = tmp.filePath("arms.glb");
     Window w;
     w.show();
     verify(QTest::qWaitForWindowExposed(&w), "No Qt window");
@@ -75,28 +74,50 @@ int main(int argc, char **argv) {
         click(edit, "Redo");
         if (argc > 2)
             edit->grab().save(QString(argv[2]) + "/editor.png");
+        click(edit, "Auto Key   Off");
+        auto verifyHandles = [&](View *v) {
+            verify(v->isVisible() && v->isValid(), "Invalid editor pane");
+            auto pivot = [&] {
+                for (auto edge : v->projectedBones())
+                    if (edge.joint == tracks->current.node)
+                        return edge.line.p1().toPoint();
+                qFatal("Missing wrist pivot");
+            };
+            auto poseFields = [&] {
+                QList<double> numbers;
+                for (auto property : properties)
+                    for (auto axis : {" X", " Y", " Z"})
+                        numbers << field(property + axis)->value();
+                return numbers;
+            };
+            click(edit, "Scale");
+            auto start = pivot();
+            auto saved = poseFields();
+            QTest::mousePress(v, Qt::LeftButton, {}, start);
+            QTest::mouseMove(v, start + QPoint(9, -12));
+            QTest::keyClick(v, Qt::Key_Escape);
+            QTest::mouseRelease(v, Qt::LeftButton, {}, start + QPoint(9, -12));
+            verify(saved == poseFields(), "Esc changed the draft");
+            for (auto tool : {"Move", "Rotate", "Scale"}) {
+                click(edit, tool);
+                auto before = poseFields();
+                auto original = pivot(), point = original;
+                verify(v->rect().contains(original), "Offscreen handle");
+                if (QString(tool) == "Rotate")
+                    point.rx() +=
+                        qRound(std::clamp(std::min(v->width(), v->height()) * .17f, 34.f, 82.f)) + 10;
+                draw(v, point, point + QPoint(4, -4));
+                verify(pivot() != original || before != poseFields(),
+                       qPrintable(QString("No change for %1 / %2").arg(v->paneName, tool)));
+            }
+        };
+        verifyHandles(static_cast<View *>(edit->findChild<QOpenGLWidget *>()));
         click(edit, "Quad View");
         QTest::qWait(150);
         auto panes = edit->findChildren<QOpenGLWidget *>();
         verify(panes.size() == 4, "Missing panes");
-        click(edit, "Auto Key   Off");
-        for (auto *widget : panes) {
-            auto *v = static_cast<View *>(widget);
-            verify(v->isVisible() && v->isValid(), "Invalid editor pane");
-            QPoint pivot;
-            for (auto edge : v->projectedBones())
-                if (edge.joint == tracks->current.node)
-                    pivot = edge.line.p1().toPoint();
-            verify(v->rect().contains(pivot), "Missing handle");
-            for (auto tool : {"Move", "Rotate", "Scale"}) {
-                click(edit, tool);
-                QPoint start = pivot;
-                if (QString(tool) == "Rotate")
-                    start.rx() +=
-                        qRound(std::clamp(std::min(v->width(), v->height()) * .17f, 34.f, 82.f)) + 10;
-                draw(v, start, start + QPoint(3, -3));
-            }
-        }
+        for (auto *widget : panes)
+            verifyHandles(static_cast<View *>(widget));
         if (argc > 2)
             edit->grab().save(QString(argv[2]) + "/quad.png");
         click(edit, "Create Clip");
@@ -202,5 +223,39 @@ int main(int argc, char **argv) {
     verify(transfer.restore(data), "Mapping round trip");
     data["signature"] = "wrong";
     verify(!transfer.restore(data), "Unsafe profile reuse");
+    QTimer::singleShot(120, [&] {
+        auto *edit = dynamic_cast<Editor *>(app.activeModalWidget());
+        verify(edit, "No copy editor");
+        auto *tracks = dynamic_cast<Tracks *>(edit->findChild<QAbstractScrollArea *>("propertyTracks"));
+        verify(tracks, "Missing tracks on copy");
+        tracks->seek(.25);
+        click(edit, "Match First Pose");
+        click(edit, "Cancel");
+    });
+    click(&w, "Edit as copy");
+    verify(library->count() == 4, "Cancel changed library");
+    QTimer::singleShot(100, [&] {
+        auto *start = qobject_cast<QInputDialog *>(app.activeModalWidget());
+        verify(start, "Missing clip choices");
+        start->setTextValue("Correct selected clip");
+        start->accept();
+        QTimer::singleShot(120, [&] {
+            auto *edit = dynamic_cast<Editor *>(app.activeModalWidget());
+            verify(edit && edit->windowTitle().contains("Correction"), "Wrong editor");
+            auto *tracks = dynamic_cast<Tracks *>(edit->findChild<QAbstractScrollArea *>("propertyTracks"));
+            tracks->seek(.5);
+            for (auto *f : edit->findChildren<QDoubleSpinBox *>())
+                if (f->accessibleName() == "Rotation X")
+                    f->setValue(9);
+            click(edit, "Key Rotation");
+            tracks->seek(0);
+            for (auto *f : edit->findChildren<QDoubleSpinBox *>())
+                if (f->accessibleName() == "Rotation X")
+                    verify(std::abs(f->value()) < .01, "Correction changed the initial pose");
+            click(edit, "Create Clip");
+        });
+    });
+    click(&w, "New animation");
+    verify(library->count() == 5, "Correction not published");
     qInfo() << "PASS synchronized USP transfer, verified reference, four clips, parts, undo, export";
 }
