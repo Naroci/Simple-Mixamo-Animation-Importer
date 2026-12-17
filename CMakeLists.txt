@@ -8,7 +8,7 @@ add_library(anim_desktop STATIC
     desktop/app/icons.cpp desktop/app/timeline.cpp desktop/app/tracks.cpp
     desktop/app/transfer_dialog.cpp desktop/app/view_grid.cpp desktop/app/window.cpp
     desktop/app/window_combine.cpp desktop/viewport/composition.cpp desktop/viewport/move_gizmo.cpp
-    desktop/viewport/pose.cpp desktop/viewport/scene.cpp desktop/viewport/selection.cpp
+    desktop/viewport/in_place.cpp desktop/viewport/pose.cpp desktop/viewport/scene.cpp desktop/viewport/selection.cpp
     desktop/viewport/transfer.cpp desktop/viewport/view.cpp)
 target_include_directories(anim_desktop PUBLIC desktop/viewport desktop/app)
 target_link_libraries(anim_desktop PUBLIC Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)

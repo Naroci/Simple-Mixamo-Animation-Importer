@@ -1,4 +1,5 @@
 #include "transfer.h"
+#include "in_place.h"
 #include <QDebug>
 #include <cmath>
 
@@ -77,5 +78,36 @@ int main() {
     }
     check((src.sample(&baked, .5)[1].rotation.toVector4D() - q(65)).length() < .0001, "Wrong correction");
     check((src.sample(&base, .5)[1].rotation.toVector4D() - q(45)).length() < .0001, "Source mutated");
+    auto jumpRig = chain({"Scene", "Armature", "Hips", "Knee"});
+    jumpRig.hips = 2;
+    jumpRig.skins[0].joints = {2, 3};
+    jumpRig.nodes[0].rest.rotation = QQuaternion::fromAxisAndAngle(0, 1, 0, 90);
+    jumpRig.nodes[0].rest.scale = {2, 2, 2};
+    Clip jump;
+    jump.start = 2;
+    jump.duration = 1;
+    jump.channels = {
+        {1, Property::Translation, "LINEAR", {2, 3}, {{1, 0, 0, 0}, {6, 0, 0, 0}}},
+        {2, Property::Translation, "LINEAR", {2, 2.5, 3}, {{0, 1, 0, 0}, {0, 4, 1, 0}, {0, 1, 0, 0}}}};
+    check(motionAnchor(jumpRig, jump) == 2, "Wrong automatic anchor");
+    auto locked = inPlace(jumpRig, jump, 2, FixMode::Lock, {1, 0, 1});
+    auto travel = inPlace(jumpRig, jump, 2, FixMode::RemoveTravel, {1, 0, 1});
+    auto frozen = inPlace(jumpRig, jump, 2, FixMode::Lock, {1, 1, 1});
+    auto position = [&](const Clip &clip, float t) {
+        jumpRig.evaluate(&clip, t);
+        return origin(jumpRig.nodes[2].world);
+    };
+    auto start = position(jump, 0);
+    for (int k = 0; k <= 120; ++k) {
+        float t = k / 120.f;
+        auto expected = start;
+        expected.setY(position(jump, t).y());
+        check((position(locked, t) - expected).length() < 1e-4, "World lock or jump height");
+        check((position(frozen, t) - start).length() < 1e-4, "Three-axis lock");
+    }
+    check((position(travel, 1) - start).length() < 1e-4 && std::abs(position(travel, .5).x() - start.x()) > 1,
+          "Travel subtraction lost sway");
+    check(jump.start == 2 && jump.channels.front().time.front() == 2, "Input clip changed");
+    qInfo() << "PASS in-place armature, jump height and world axes";
     qInfo() << "PASS sparse corrections, unequal skeletons, manual match and collision handling";
 }
