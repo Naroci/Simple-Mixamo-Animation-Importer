@@ -111,6 +111,20 @@ int main(int argc, char **argv) {
         click("Play or pause");
         if (argc > 3)
             check(w.grab().save(argv[3]), "Could not save screenshot");
+        auto *workspace = bar->findChild<QToolButton *>("workspaceButton");
+        check(workspace && workspace->text() == "Clips", "Incorrect workspace label");
+        check(w.centralWidget()->y() == bar->height(), "Extra toolbar row");
+        QTest::mouseClick(workspace, Qt::LeftButton);
+        QTest::qWait(70);
+        auto *menu = app.activePopupWidget();
+        check(menu && menu->findChildren<QPushButton *>().size() == 4, "Expected four workspace tiles");
+        if (argc > 3) {
+            auto capture = w.grab();
+            menu->render(&capture, w.mapFromGlobal(menu->mapToGlobal(QPoint())));
+            capture.save(QString(argv[3]) + "-menu.png");
+        }
+        QTest::keyClick(menu->focusWidget(), Qt::Key_Escape);
+        check(!app.activePopupWidget() && workspace->text() == "Clips", "Esc changed workspace");
         w.resize(850, 720);
         QTest::qWait(100);
         check(w.width() == 850 && bar->width() == 850, "Cannot shrink toolbar");
@@ -141,7 +155,12 @@ int main(int argc, char **argv) {
         check(unexpected.isEmpty(), qPrintable(unexpected));
         auto subset = Scene::read(dir.filePath("selected.glb"));
         check(subset.clips.size() == 1 && subset.clips[0].name == "Walk", "Selected clip export failed");
-        click("In Place");
+        QTest::keyClick(workspace, Qt::Key_Down);
+        check(app.activePopupWidget() == menu, "Could not reopen the workspace menu");
+        QTest::keyClick(menu->focusWidget(), Qt::Key_Right);
+        QTest::keyClick(menu->focusWidget(), Qt::Key_Down);
+        QTest::keyClick(menu->focusWidget(), Qt::Key_Return);
+        check(workspace->text() == "In Place", "Keyboard navigation failed");
         QTest::qWait(180);
         auto *stack = w.findChild<QStackedWidget *>("workspaces");
         auto *fix = dynamic_cast<InPlacePage *>(stack->currentWidget());
@@ -151,6 +170,7 @@ int main(int argc, char **argv) {
         for (auto *b : fix->findChildren<QPushButton *>())
             if (b->text() == "Create Clip")
                 b->click();
+        check(workspace->text() == "Clips", "Did not return to Clips");
         check(list->count() == count + 2 && list->currentItem()->text() == "Walk In Place",
               "In-place copy missing");
         check(QFile::remove(dir.filePath("selected.glb")), "Cannot refresh the test export");

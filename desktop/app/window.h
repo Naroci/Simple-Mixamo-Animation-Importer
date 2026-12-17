@@ -17,7 +17,7 @@ class View;
 class Timeline;
 class QDialog;
 class ViewGrid;
-class QButtonGroup;
+class WorkspaceMenu;
 class CombinePanel;
 class QStackedWidget;
 class QAction;
@@ -44,7 +44,7 @@ class Window : public QMainWindow {
     void fixMotion();
     QStackedWidget *workspaces;
     QDialog *page = nullptr;
-    QButtonGroup *modes;
+    WorkspaceMenu *workspaceMenu;
     ViewGrid *viewerGrid, *activeGrid = nullptr;
     void editAnimation(bool copy);
     void transferMotion();

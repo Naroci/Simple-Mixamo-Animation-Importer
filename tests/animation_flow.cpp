@@ -56,7 +56,24 @@ int main(int argc, char **argv) {
                "Workspace opened outside the importer");
         return stack->currentWidget();
     };
-    click(&w, "Animation Editor");
+    auto *workspace = w.findChild<QToolButton *>("workspaceButton");
+    verify(workspace, "No workspace selector");
+    auto switchTo = [&](QString label) {
+        QTest::mouseClick(workspace, Qt::LeftButton);
+        auto *popup = app.activePopupWidget();
+        verify(popup && popup->objectName() == "workspaceMenu", "No tile popup");
+        for (auto *tile : popup->findChildren<QPushButton *>()) {
+            verify(tile->isChecked() == (tile->text() == workspace->text()),
+                   "Incorrect workspace check mark");
+            if (tile->text() == "In Place" && library->count() == 0)
+                verify(!tile->isEnabled(), "In Place needs a source clip");
+        }
+        click(popup, label);
+        verify(!app.activePopupWidget() && workspace->text() == label, "Workspace did not switch");
+    };
+    switchTo("Animation Editor");
+    switchTo("Clips");
+    switchTo("Animation Editor");
     {
         auto *edit = dynamic_cast<Editor *>(activePage());
         verify(edit, "No editor");
@@ -76,6 +93,17 @@ int main(int argc, char **argv) {
         field("Rotation X")->setValue(14);
         click(edit, "Key Rotation");
         verify(std::abs(tracks->seconds - .4f) < .001, "Wrong time");
+        watch.stop();
+        QTest::mouseClick(workspace, Qt::LeftButton);
+        QTimer::singleShot(0, [&] {
+            auto *question = qobject_cast<QMessageBox *>(app.activeModalWidget());
+            verify(question && question->windowTitle() == "Leave workspace", "Missing draft confirmation");
+            question->button(QMessageBox::Cancel)->click();
+        });
+        click(app.activePopupWidget(), "Clips");
+        watch.start();
+        verify(stack->currentWidget() == edit && workspace->text() == "Animation Editor",
+               "Cancelled switch did not preserve the editor");
         draw(vp, {at(.4), 94}, {at(.5), 94});
         verify(std::abs(tracks->seconds - .5f) < .001, "Key drag failed");
         click(edit, "Undo");
@@ -139,7 +167,7 @@ int main(int argc, char **argv) {
     qInfo() << "PASS external glTF, key insertion, drag, quad handles, create and library history";
 
     QTest::keyClick(&w, Qt::Key_Z, Qt::ControlModifier);
-    click(&w, "Transfer Motion");
+    switchTo("Transfer Motion");
     {
         auto *dialog = dynamic_cast<TransferDialog *>(activePage());
         verify(dialog, "Transfer dialog missing");
@@ -234,7 +262,7 @@ int main(int argc, char **argv) {
     click(&w, "Edit as copy");
     {
         auto *edit = dynamic_cast<Editor *>(activePage());
-        verify(edit, "No copy editor");
+        verify(edit && workspace->text() == "Animation Editor", "No copy editor");
         auto *tracks = dynamic_cast<Tracks *>(edit->findChild<QAbstractScrollArea *>("propertyTracks"));
         verify(tracks, "Missing tracks on copy");
         tracks->seek(.25);

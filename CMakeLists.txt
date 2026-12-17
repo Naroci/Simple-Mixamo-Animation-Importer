@@ -6,7 +6,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 add_library(anim_desktop STATIC
     desktop/app/combine_panel.cpp desktop/app/in_place_page.cpp desktop/app/editor.cpp desktop/app/files.cpp
     desktop/app/icons.cpp desktop/app/timeline.cpp desktop/app/tracks.cpp
-    desktop/app/transfer_dialog.cpp desktop/app/view_grid.cpp desktop/app/window.cpp
+    desktop/app/transfer_dialog.cpp desktop/app/view_grid.cpp desktop/app/window.cpp desktop/app/workspace_menu.cpp
     desktop/app/window_combine.cpp desktop/viewport/composition.cpp desktop/viewport/move_gizmo.cpp
     desktop/viewport/in_place.cpp desktop/viewport/pose.cpp desktop/viewport/scene.cpp desktop/viewport/selection.cpp
     desktop/viewport/transfer.cpp desktop/viewport/view.cpp)

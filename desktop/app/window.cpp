@@ -1,4 +1,5 @@
 #include "window.h"
+#include "workspace_menu.h"
 #include "editor.h"
 #include "in_place_page.h"
 #include "transfer_dialog.h"
@@ -63,18 +64,29 @@ class FileBar final : public QWidget {
         if (!file)
             return;
         // Reserve room for the current filename before hiding action labels.
-        int wide = 430;
-        for (auto [button, label] : labels.asKeyValueRange())
-            wide += button->fontMetrics().horizontalAdvance(label) + 50;
+        const int labelPadding = width() < 1300 ? 45 : 55;
+        int full = row->contentsMargins().left() + row->contentsMargins().right() + 120;
+        int compact = full;
+        for (int i = 0; i < row->count(); ++i) {
+            auto *item = row->itemAt(i);
+            if (auto *button = qobject_cast<QPushButton *>(item->widget()); labels.contains(button)) {
+                int size = button->fontMetrics().horizontalAdvance(labels[button]) + labelPadding;
+                full += size;
+                compact += button->isCheckable() ? size : 48;
+            } else if (item->widget() != file) {
+                full += item->minimumSize().width();
+                compact += item->minimumSize().width();
+            }
+        }
         for (auto [button, label] : labels.asKeyValueRange()) {
-            const bool hide = width() < wide && (!button->isCheckable() || width() < 850);
+            bool hide = width() < (button->isCheckable() ? compact : full);
             auto text = hide ? QString() : "  " + label;
             if (button->text() != text) {
                 const auto key = button->shortcut();
                 button->setText(text);
                 button->setShortcut(key);
             }
-            button->setFixedWidth(hide ? 48 : button->fontMetrics().horizontalAdvance(label) + 55);
+            button->setFixedWidth(hide ? 48 : button->fontMetrics().horizontalAdvance(label) + labelPadding);
         }
     }
 };
@@ -165,45 +177,9 @@ Window::Window() {
     QWidget#fileBar > QToolButton::menu-indicator {image:none;width:0;}
     QToolTip {background:#262b32;color:white;border:1px solid #67707d;}
     )");
-    auto *shell = new QWidget;
-    setCentralWidget(shell);
-    auto *body = new QVBoxLayout(shell);
-    body->setSpacing(0);
-    body->setContentsMargins(0, 0, 0, 0);
-    auto *tabs = new QWidget;
-    tabs->setObjectName("modes");
-    tabs->setStyleSheet("QWidget#modes {background:#202329;border-bottom:1px solid #41454d;}"
-                        "QWidget#modes "
-                        "QPushButton{font-size:14px;background:transparent;border:none;border-radius:0;"
-                        "padding:0 16px;height:42px;}"
-                        "QWidget#modes QPushButton:hover:enabled{background:#343942;}"
-                        "QWidget#modes QPushButton:checked{background:#223d55;border-bottom:2px solid "
-                        "#55adff;color:#b6dfff;}");
-    auto *nav = new QHBoxLayout(tabs);
-    nav->setContentsMargins(12, 0, 15, 0);
-    nav->setSpacing(0);
-    modes = new QButtonGroup(this);
-    int index = 0;
-    for (auto [icon, label] : {std::pair{Icon::Clip, "Clips"},
-                               {Icon::Rename, "Animation Editor"},
-                               {Icon::Transfer, "Transfer Motion"},
-                               {Icon::Frame, "In Place"}}) {
-        auto *b = new QPushButton(lineIcon(icon), "  " + QString(label));
-        b->setIconSize({18, 18});
-        b->setCheckable(true);
-        b->setToolTip(label);
-        b->setAccessibleName(label);
-        b->setFocusPolicy(Qt::NoFocus);
-        nav->addWidget(b);
-        modes->addButton(b, index++);
-    }
-    modes->button(0)->setChecked(true);
-    connect(modes, &QButtonGroup::idClicked, this, &Window::switchPage);
-    nav->addStretch();
-    body->addWidget(tabs);
     workspaces = new QStackedWidget;
     workspaces->setObjectName("workspaces");
-    body->addWidget(workspaces, 1);
+    setCentralWidget(workspaces);
     auto *center = new QWidget;
     workspaces->addWidget(center);
     auto *outer = new QVBoxLayout(center);
@@ -286,6 +262,9 @@ Window::Window() {
     strip->separator();
     fileLabel = new FileLabel;
     bar->addWidget(fileLabel, 1);
+    workspaceMenu = new WorkspaceMenu(strip);
+    workspaceMenu->select = [this](int mode) { switchPage(mode); };
+    bar->addWidget(workspaceMenu);
     strip->separator();
     auto *split = new QSplitter;
     outer->addWidget(split, 1);
@@ -559,9 +538,9 @@ void Window::updateButtons() {
     fileLabel->setText(QFileInfo(source).fileName() + (history.isClean() ? "" : "  *"));
     fileLabel->setToolTip(QDir::toNativeSeparators(source));
     const bool library = !page && !composing;
-    modes->button(1)->setEnabled(loaded && !composing);
-    modes->button(2)->setEnabled(loaded && !composing);
-    modes->button(3)->setEnabled(loaded && current >= 0 && !composing);
+    workspaceMenu->setEnabled(!composing);
+    workspaceMenu->setState(page ? page->property("workspaceMode").toInt() : 0, loaded,
+                            loaded && current >= 0);
     auto *editor = dynamic_cast<Editor *>(page);
     undoButton->setEnabled(editor ? editor->canUndo() : library && history.canUndo());
     redoButton->setEnabled(editor ? editor->canRedo() : library && history.canRedo());
@@ -1213,7 +1192,6 @@ void Window::enterPage(QDialog *widget, int mode, ViewGrid *grid, bool resume) {
     page = widget;
     page->setProperty("workspaceMode", mode);
     activeGrid = grid;
-    modes->button(mode)->setChecked(true);
     for (auto *action : historyActions)
         removeAction(action);
     workspaces->addWidget(page);
@@ -1230,7 +1208,6 @@ void Window::enterPage(QDialog *widget, int mode, ViewGrid *grid, bool resume) {
         workspaces->setCurrentIndex(0);
         workspaces->removeWidget(widget);
         widget->deleteLater();
-        modes->button(0)->setChecked(true);
         viewerGrid->enableControls(true);
         for (auto *action : historyActions)
             addAction(action);
@@ -1256,7 +1233,6 @@ void Window::switchPage(int mode) {
     int previous = page ? page->property("workspaceMode").toInt() : 0;
     if (mode == previous)
         return;
-    modes->button(previous)->setChecked(true);
     if (!scene || busy || composing || !leavePage())
         return;
     if (mode == 1)
