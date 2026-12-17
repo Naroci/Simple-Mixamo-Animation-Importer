@@ -31,7 +31,8 @@ void showNumber(QDoubleSpinBox *f, double value) {
     f->setValue(value);
 }
 } // namespace
-Editor::Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStringList names)
+Editor::Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStringList names,
+               bool corrections)
     : QDialog(parent), scene(std::move(model)), used(names) {
     setWindowTitle("Edit Animation");
     setWindowFlag(Qt::WindowMaximizeButtonHint);
@@ -43,7 +44,15 @@ Editor::Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStr
     draft.clip.start = 0;
     if (draft.clip.duration < .0001f)
         draft.clip.duration = 1;
+    if (corrections) {
+        original = draft.clip;
+        draft.clip.channels.clear();
+        setWindowTitle("Edit Animation · Correction layer");
+    }
     build();
+    length->setEnabled(!original);
+    if (original)
+        length->setToolTip("The correction layer uses the source clip length.");
     auto joints = jointsOf(*scene);
     int first = -1;
     for (int i : scene->order)
@@ -236,6 +245,7 @@ void Editor::build() {
     auto *ik = new QHBoxLayout;
     inspector->addLayout(ik);
     direct = action(ik, "Direct offset", [] {}, true);
+    connect(direct, &QPushButton::toggled, this, [this] { refresh(); });
     direct->setToolTip("Translate the joint directly instead of solving the limb");
     ik->addWidget(new QLabel("Bend"));
     pole = spin(-180, 180, 1);
@@ -404,7 +414,7 @@ void Editor::pick(TrackId id, bool single) {
     refresh(true);
 }
 QVector3D Editor::display(TrackId id) const {
-    const auto &rest = scene->nodes[id.node].rest;
+    const auto &rest = original ? baseline[id.node] : scene->nodes[id.node].rest;
     const auto &p = pose[id.node];
     if (id.property == 0)
         return p.position - rest.position;
@@ -419,7 +429,11 @@ QVector3D Editor::display(TrackId id) const {
 void Editor::refresh(bool follow) {
     auto &clip = draft.clip;
     float t = tracks->seconds;
-    pose = scene->sample(&clip, t);
+    if (original) {
+        baseline = scene->sample(&*original, t);
+        pose = correctedPose(*scene, *original, clip, t);
+    } else
+        pose = scene->sample(&clip, t);
     for (auto &[id, v] : draft.pending)
         setValue(pose[id.node], paths[id.property], v);
     scene->apply(pose);
@@ -478,7 +492,15 @@ void Editor::history(bool forward) {
 }
 void Editor::addKey(TrackId id, QVector4D value) {
     auto &c = addChannel(draft.clip, id);
-    if (c.time.empty() && tracks->seconds > 1e-5f)
+    if (original) {
+        auto base = valueOf(baseline[id.node], c.path);
+        if (c.time.empty()) {
+            auto identity = correctionDelta(c.path, base, base);
+            putKey(c, 0, identity);
+            putKey(c, draft.clip.duration, identity);
+        }
+        value = correctionDelta(c.path, base, value);
+    } else if (c.time.empty() && tracks->seconds > 1e-5f)
         putKey(c, 0, valueOf(scene->nodes[id.node].rest, c.path));
     putKey(c, tracks->seconds, value);
     tracks->expanded.insert(id.node);
@@ -550,7 +572,7 @@ void Editor::editValue(int k, int j, double number) {
     record();
     auto v = display({node, k});
     v[j] = number;
-    const auto &rest = scene->nodes[node].rest;
+    const auto &rest = original ? baseline[node] : scene->nodes[node].rest;
     QVector4D result;
     if (k == 0)
         result = QVector4D(rest.position + v, 0);
@@ -559,6 +581,7 @@ void Editor::editValue(int k, int j, double number) {
     if (k == 2)
         result = QVector4D(rest.scale * v, 0);
     draft.pending[{node, k}] = result;
+    addChannel(draft.clip, {node, k});
     if (automatic->isChecked())
         addKey({node, k}, result);
     pick({node, k}, false);
@@ -567,9 +590,23 @@ void Editor::matchFirst() {
     if (!settle())
         return;
     record();
-    for (auto &c : draft.clip.channels)
-        if (!c.time.empty())
-            putKey(c, draft.clip.duration, c.sample(0));
+    if (original) {
+        auto start = correctedPose(*scene, *original, draft.clip, 0);
+        auto end = scene->sample(&*original, draft.clip.duration);
+        for (int i : scene->order)
+            for (int k = 0; k < 3; ++k) {
+                auto a = valueOf(start[i], paths[k]), b = valueOf(end[i], paths[k]);
+                if ((a - b).length() < 1e-6f && !findChannel(draft.clip, {i, k}))
+                    continue;
+                auto &c = addChannel(draft.clip, {i, k});
+                if (c.time.empty())
+                    putKey(c, 0, correctionDelta(c.path, a, a));
+                putKey(c, draft.clip.duration, correctionDelta(c.path, b, a));
+            }
+    } else
+        for (auto &c : draft.clip.channels)
+            if (!c.time.empty())
+                putKey(c, draft.clip.duration, c.sample(0));
     refresh();
 }
 void Editor::finish() {
@@ -585,6 +622,8 @@ void Editor::finish() {
         return;
     }
     try {
+        if (original)
+            out = bakeCorrections(*scene, *original, out);
         create(out);
         accept();
     } catch (const std::exception &e) {

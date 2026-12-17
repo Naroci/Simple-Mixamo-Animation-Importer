@@ -17,3 +17,8 @@ void putKey(Channel &ch, float time, QVector4D value);
 int keyAt(const Channel &ch, float time);
 void eraseKey(Channel &ch, int index);
 void ensureSpan(Clip &clip);
+
+// Sparse corrections use additive position/scale and local quaternion deltas.
+QVector4D correctionDelta(Property property, QVector4D original, QVector4D value);
+Poses correctedPose(const Scene &scene, const Clip &source, const Clip &layer, float t);
+Clip bakeCorrections(const Scene &scene, const Clip &source, const Clip &layer);

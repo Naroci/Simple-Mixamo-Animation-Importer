@@ -1,6 +1,7 @@
 #include "scene.h"
 #include "pose.h"
 #include <bit>
+#include <set>
 #include <QIODevice>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -110,4 +111,68 @@ QJsonArray writeClipTracks(QIODevice &output, const Clip &clip) {
                                   {"interpolation", ch.interpolation}});
     }
     return tracks;
+}
+
+QVector4D correctionDelta(Property property, QVector4D original, QVector4D value) {
+    if (property == Property::Rotation)
+        return (QQuaternion(original).inverted() * QQuaternion(value)).normalized().toVector4D();
+    return value - original;
+}
+namespace {
+QVector4D corrected(Property property, QVector4D original, QVector4D offset) {
+    if (property == Property::Rotation)
+        return (QQuaternion(original).normalized() * QQuaternion(offset).normalized())
+            .normalized()
+            .toVector4D();
+    return original + offset;
+}
+} // namespace
+Poses correctedPose(const Scene &scene, const Clip &source, const Clip &layer, float t) {
+    auto p = scene.sample(&source, t);
+    for (auto &ch : layer.channels)
+        if (!ch.time.empty()) {
+            auto &joint = p.at(ch.node);
+            setValue(joint, ch.path, corrected(ch.path, valueOf(joint, ch.path), ch.sample(t)));
+        }
+    return p;
+}
+Clip bakeCorrections(const Scene &scene, const Clip &source, const Clip &layer) {
+    Clip out = source;
+    out.name = layer.name;
+    out.frameStep = layer.frameStep;
+    for (auto &delta : layer.channels) {
+        if (delta.time.empty())
+            continue;
+        auto found = std::find_if(out.channels.begin(), out.channels.end(),
+                                  [&](auto &c) { return c.node == delta.node && c.path == delta.path; });
+        Channel ch{delta.node, delta.path, "LINEAR"};
+        std::set<float> times{0, layer.duration};
+        auto add = [&](const Channel &c) {
+            for (auto t : c.time) {
+                times.insert(t);
+                if (c.interpolation == "STEP" && t > .0001f)
+                    times.insert(t - .0001f);
+            }
+        };
+        add(delta);
+        if (found != out.channels.end())
+            add(*found);
+        float step = std::min(1.f / 60, layer.frameStep);
+        for (int k = 1; k * step < layer.duration; k++)
+            times.insert(k * step);
+        for (float t : times) {
+            auto v = found == out.channels.end() ? valueOf(scene.nodes.at(ch.node).rest, ch.path)
+                                                 : found->sample(t);
+            auto value = corrected(ch.path, v, delta.sample(t));
+            if (ch.path == Property::Rotation && !ch.values.empty() &&
+                QVector4D::dotProduct(ch.values.back(), value) < 0)
+                value = -value;
+            putKey(ch, t, value);
+        }
+        if (found == out.channels.end())
+            out.channels.push_back(std::move(ch));
+        else
+            *found = std::move(ch);
+    }
+    return out;
 }

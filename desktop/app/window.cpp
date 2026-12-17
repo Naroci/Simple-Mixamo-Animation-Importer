@@ -945,15 +945,17 @@ void Window::editAnimation(bool copy) {
         names << entry.name;
     Clip initial;
     initial.duration = 1;
+    bool corrections = false;
     if (!copy && current >= 0) {
         bool ok = false;
-        QStringList options = {"Rest pose", "Current frame", "Copy selected clip"};
+        QStringList options = {"Rest pose", "Current frame", "Copy selected clip", "Correct selected clip"};
         auto option = QInputDialog::getItem(this, "New Animation", "Start from", options, 0, false, &ok);
         if (!ok) {
             play(playing);
             return;
         }
-        copy = option == options[2];
+        corrections = option == options[3];
+        copy = corrections || option == options[2];
         if (option == options[1]) {
             for (auto &ch : scene->clips[current].channels) {
                 auto v = ch.sample(timeline->seconds + scene->clips[current].start);
@@ -967,7 +969,7 @@ void Window::editAnimation(bool copy) {
     for (auto &n : names)
         used.insert(n.toCaseFolded());
     initial.name = uniqueName(copy ? list->currentItem()->text() + " Copy" : "New Animation", used);
-    Editor editor(this, std::make_shared<Scene>(*scene), std::move(initial), names);
+    Editor editor(this, std::make_shared<Scene>(*scene), std::move(initial), names, corrections);
     editor.create = [this](const Clip &clip) { publishClips(base, {clip}); };
     if (!editor.exec())
         play(playing);

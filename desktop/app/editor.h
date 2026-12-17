@@ -1,11 +1,13 @@
 #pragma once
 #include "tracks.h"
+#include <optional>
 #include "move_gizmo.h"
 #include <QtWidgets>
 class ViewGrid;
 class Editor : public QDialog {
   public:
-    Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStringList used);
+    Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStringList used,
+           bool corrections = false);
     std::function<void(const Clip &)> create;
 
   protected:
@@ -24,6 +26,8 @@ class Editor : public QDialog {
     std::shared_ptr<Scene> scene;
     QStringList used;
     Draft draft;
+    std::optional<Clip> original;
+    Poses baseline;
     std::vector<Draft> undo, redo;
     QList<StoredKey> clipboard;
     Poses pose, startPose;
