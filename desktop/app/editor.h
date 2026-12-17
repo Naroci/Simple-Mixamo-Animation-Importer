@@ -1,10 +1,11 @@
 #pragma once
+#include "workspace_page.h"
 #include "tracks.h"
 #include <optional>
 #include "move_gizmo.h"
 #include <QtWidgets>
 class ViewGrid;
-class Editor : public QDialog {
+class Editor : public WorkspacePage {
   public:
     Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStringList used,
            bool corrections = false);

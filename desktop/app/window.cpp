@@ -539,8 +539,7 @@ void Window::updateButtons() {
     fileLabel->setToolTip(QDir::toNativeSeparators(source));
     const bool library = !page && !composing;
     workspaceMenu->setEnabled(!composing);
-    workspaceMenu->setState(page ? page->property("workspaceMode").toInt() : 0, loaded,
-                            loaded && current >= 0);
+    workspaceMenu->setState(page ? page->workspaceMode : 0);
     auto *editor = dynamic_cast<Editor *>(page);
     undoButton->setEnabled(editor ? editor->canUndo() : library && history.canUndo());
     redoButton->setEnabled(editor ? editor->canRedo() : library && history.canRedo());
@@ -552,13 +551,13 @@ void Window::updateButtons() {
         undoButton->setToolTip("Undo pose edit");
         redoButton->setToolTip("Redo pose edit");
     }
-    openButton->setEnabled(library);
-    recentButton->setEnabled(library);
+    openButton->setEnabled(acceptsFiles());
+    recentButton->setEnabled(acceptsFiles());
     transferButton->setEnabled(loaded && !composing);
     newClip->setEnabled(loaded && !composing);
     editClip->setEnabled(loaded && current >= 0 && !composing);
     combineButton->setEnabled(loaded && current >= 0);
-    addButton->setEnabled(loaded && library);
+    addButton->setEnabled(loaded && acceptsFiles());
     saveButton->setEnabled(loaded && library);
     exportButton->setEnabled(loaded && library);
     int selected = 0;
@@ -719,9 +718,28 @@ QJsonObject Window::job(QJsonObject req, const QString &label) {
         throw std::runtime_error(ob["error"].toString().toStdString());
     return ob;
 }
+bool Window::acceptsFiles() const {
+    return !composing && (!page || page->waitingForInput());
+}
 void Window::openModel(QString path) {
-    if (page || composing || busy || !discard())
+    if (!path.isEmpty())
+        loadFiles(path, {});
+}
+void Window::loadFiles(QString model, QStringList animations) {
+    if (busy || !acceptsFiles())
         return;
+    if (!model.isEmpty() && (!discard() || !loadModel(model)))
+        return;
+    if (!animations.isEmpty())
+        add(animations);
+    // Rebuild a waiting page only after the entire drop, including optional clips.
+    if (page && (!model.isEmpty() || current >= 0)) {
+        const int mode = page->workspaceMode;
+        page->reject();
+        switchPage(mode);
+    }
+}
+bool Window::loadModel(QString path) {
     QScopedValueRollback guard(busy, true);
     play(false);
     auto output = tempFile();
@@ -742,15 +760,17 @@ void Window::openModel(QString path) {
         for (size_t i = 0; i < scene->clips.size(); ++i)
             entries.push_back({int(i), scene->clips[i].name});
         refresh(entries.empty() ? -1 : 0);
+        return true;
     } catch (const std::exception &e) {
         QFile::remove(output);
         message(this, e);
+        return false;
     }
 }
 void Window::chooseAdd() {
     auto paths = chooseFiles(this, "Add Animations", QFileInfo(source).absolutePath(), true);
     if (!paths.isEmpty())
-        add(paths);
+        loadFiles({}, paths);
 }
 QJsonObject Window::mappingDialog(const QJsonObject &report, bool &accepted) {
     QDialog dialog(this);
@@ -1014,7 +1034,7 @@ bool Window::save(bool exporting) {
     }
 }
 void Window::dragEnterEvent(QDragEnterEvent *e) {
-    if (!page && !composing && !busy && e->mimeData()->hasUrls())
+    if (acceptsFiles() && !busy && e->mimeData()->hasUrls())
         e->acceptProposedAction();
 }
 void Window::dropEvent(QDropEvent *e) {
@@ -1022,15 +1042,11 @@ void Window::dropEvent(QDropEvent *e) {
     for (auto &u : e->mimeData()->urls())
         if (u.isLocalFile())
             paths << u.toLocalFile();
-    if (page || paths.isEmpty() || composing || busy)
+    if (paths.isEmpty() || !acceptsFiles() || busy)
         return;
-    if (!scene) {
-        openModel(paths.takeFirst());
-        if (!scene)
-            return;
-    }
-    if (!paths.isEmpty())
-        add(paths);
+    e->acceptProposedAction();
+    const QString model = scene ? QString() : paths.takeFirst();
+    loadFiles(model, paths);
 }
 
 QString Window::writeClips(const QString &input, const std::vector<Clip> &clips) {
@@ -1096,7 +1112,7 @@ void Window::publishClips(const QString &input, const std::vector<Clip> &clips) 
     play(true);
 }
 void Window::editAnimation(bool copy) {
-    if (page || !scene || busy || composing)
+    if (page || busy || composing)
         return;
     QScopedValueRollback guard(busy, true);
     bool playing = timer.isActive();
@@ -1129,18 +1145,19 @@ void Window::editAnimation(bool copy) {
     QSet<QString> used;
     for (auto &n : names)
         used.insert(n.toCaseFolded());
-    initial.name = uniqueName(copy ? list->currentItem()->text() + " Copy" : "New Animation", used);
-    auto *editor =
-        new Editor(workspaces, std::make_shared<Scene>(*scene), std::move(initial), names, corrections);
+    if (scene)
+        initial.name = uniqueName(copy ? list->currentItem()->text() + " Copy" : "New Animation", used);
+    auto *editor = new Editor(workspaces, scene ? std::make_shared<Scene>(*scene) : nullptr,
+                              std::move(initial), names, corrections);
     editor->create = [this](const Clip &clip) { publishClips(base, {clip}); };
     editor->historyChanged = [this, editor] {
         undoButton->setEnabled(editor->canUndo());
         redoButton->setEnabled(editor->canRedo());
     };
-    enterPage(editor, 1, editor->views(), playing);
+    enterPage(editor, editor->views(), playing);
 }
 void Window::transferMotion() {
-    if (page || !scene || busy || composing)
+    if (page || busy || composing)
         return;
     bool playing = timer.isActive();
     play(false);
@@ -1157,7 +1174,8 @@ void Window::transferMotion() {
     };
     auto session = std::make_shared<Session>();
     session->working = base;
-    auto *transfer = new TransferDialog(workspaces, source, std::make_shared<Scene>(*scene), names,
+    auto target = scene ? std::make_shared<Scene>(*scene) : nullptr;
+    auto *transfer = new TransferDialog(workspaces, source, target, names,
                                         [this, session](QString file, bool parts) {
                                             auto out = tempFile();
                                             session->temporary << out;
@@ -1174,23 +1192,22 @@ void Window::transferMotion() {
     transfer->create = [this, session](const std::vector<Clip> &clips) {
         publishClips(session->working, clips);
     };
-    enterPage(transfer, 2, nullptr, playing);
+    enterPage(transfer, nullptr, playing);
 }
 void Window::fixMotion() {
-    if (page || !scene || busy || composing || current < 0)
+    if (page || busy || composing)
         return;
     bool playing = timer.isActive();
     play(false);
     QList<QPair<int, QString>> clips;
     for (auto &entry : entries)
         clips.append({entry.index, entry.name});
-    auto *fix = new InPlacePage(workspaces, std::make_shared<Scene>(*scene), clips, current);
+    auto *fix = new InPlacePage(workspaces, scene ? std::make_shared<Scene>(*scene) : nullptr, clips, current);
     fix->create = [this](const Clip &clip) { publishClips(base, {clip}); };
-    enterPage(fix, 3, fix->grid, playing);
+    enterPage(fix, fix->grid, playing);
 }
-void Window::enterPage(QDialog *widget, int mode, ViewGrid *grid, bool resume) {
+void Window::enterPage(WorkspacePage *widget, ViewGrid *grid, bool resume) {
     page = widget;
-    page->setProperty("workspaceMode", mode);
     activeGrid = grid;
     for (auto *action : historyActions)
         removeAction(action);
@@ -1230,10 +1247,10 @@ bool Window::leavePage() {
     return true;
 }
 void Window::switchPage(int mode) {
-    int previous = page ? page->property("workspaceMode").toInt() : 0;
+    int previous = page ? page->workspaceMode : 0;
     if (mode == previous)
         return;
-    if (!scene || busy || composing || !leavePage())
+    if (busy || composing || !leavePage())
         return;
     if (mode == 1)
         editAnimation(current >= 0);

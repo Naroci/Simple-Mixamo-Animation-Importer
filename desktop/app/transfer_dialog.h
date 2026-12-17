@@ -1,8 +1,9 @@
 #pragma once
+#include "workspace_page.h"
 #include "transfer.h"
 #include "view.h"
 #include <QtWidgets>
-class TransferDialog : public QDialog {
+class TransferDialog : public WorkspacePage {
   public:
     using Loader = std::function<std::shared_ptr<Scene>(const QString &, bool)>;
     TransferDialog(QWidget *parent, QString model, std::shared_ptr<Scene> target, QStringList names,

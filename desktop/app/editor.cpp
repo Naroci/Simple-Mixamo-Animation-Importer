@@ -33,9 +33,8 @@ void showNumber(QDoubleSpinBox *f, double value) {
 } // namespace
 Editor::Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStringList names,
                bool corrections)
-    : QDialog(parent), scene(std::move(model)), used(names) {
+    : WorkspacePage(parent, 1), scene(std::move(model)), used(names) {
     setWindowTitle("Edit Animation");
-    setWindowFlags(Qt::Widget);
 
     draft.clip = std::move(initial);
     for (auto &c : draft.clip.channels)
@@ -49,7 +48,12 @@ Editor::Editor(QWidget *parent, std::shared_ptr<Scene> model, Clip initial, QStr
         draft.clip.channels.clear();
         setWindowTitle("Edit Animation · Correction layer");
     }
+    // Tracks owns a reference to the scene even when there are no tracks yet.
+    if (!scene)
+        scene = std::make_shared<Scene>();
     build();
+    if (scene->order.empty())
+        return;
     length->setEnabled(!original);
     if (original)
         length->setToolTip("The correction layer uses the source clip length.");
@@ -88,9 +92,10 @@ void Editor::build() {
     view = grid->main;
     left->addWidget(grid, 1);
 
-    view->editingMask = view->poseBones = true;
+    view->editingMask = view->poseBones = !scene->order.empty();
     view->meshMask = false;
-    view->setScene(scene, true);
+    if (!scene->order.empty())
+        view->setScene(scene, true);
     view->setToolTip(
         "Select a bone or drag its handles · Alt-drag or middle-drag to orbit · Shift-middle-drag to pan");
     auto *displayGroup = new QButtonGroup(this);
@@ -168,7 +173,8 @@ void Editor::build() {
         if (tracks->current.node >= 0)
             gizmo(v).draw(p);
     };
-    view->toolEvent = [this](View &v, QEvent *e) { return eventOnView(v, e); };
+    if (!scene->order.empty())
+        view->toolEvent = [this](View &v, QEvent *e) { return eventOnView(v, e); };
     auto *panel = new QFrame;
     panel->setObjectName("inspector");
     panel->setFixedWidth(359);
@@ -275,7 +281,7 @@ void Editor::build() {
     inspector->addStretch();
     auto *end = new QHBoxLayout;
     end->setContentsMargins(12, 0, 14, 5);
-    action(end, "Cancel", [this] { reject(); });
+    auto *cancel = action(end, "Cancel", [this] { reject(); });
     auto *done = action(end, "Create Clip", [this] { finish(); });
     done->setStyleSheet("background:#2377c9;font-weight:bold;");
     end->setStretch(1, 2);
@@ -359,6 +365,19 @@ void Editor::build() {
         tracks->rebuild();
     });
     split->setSizes({590, 410});
+    if (scene->order.empty()) {
+        waitForInput(cancel);
+        tracks->setEnabled(false);
+        jointName->setText("No bone selected");
+        propertyName->setText("No bone selected   ›   Rotation");
+        showNumber(length, draft.clip.duration);
+        showNumber(fps, 1.f / draft.clip.frameStep);
+        position->setText(QString("Frame   0 / %1      0.00 s")
+                              .arg(qRound(draft.clip.duration / draft.clip.frameStep)));
+        for (auto *field : fields[2])
+            showNumber(field, 1);
+        return;
+    }
     tracks->seek = [this](float t) { return seek(t); };
     tracks->choose = [this](TrackId id) { pick(id); };
     tracks->insert = [this](TrackId id) { insert(id); };
@@ -876,6 +895,8 @@ void Editor::endDrag(bool cancel) {
     refresh(true);
 }
 void Editor::keyPressEvent(QKeyEvent *e) {
+    if (waitingForInput())
+        return QDialog::keyPressEvent(e);
     if (e->matches(QKeySequence::Undo))
         history(false);
     else if (e->matches(QKeySequence::Redo))

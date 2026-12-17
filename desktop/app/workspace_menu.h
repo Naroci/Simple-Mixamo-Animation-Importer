@@ -9,7 +9,7 @@ class QPushButton;
 class WorkspaceMenu final : public QToolButton {
   public:
     explicit WorkspaceMenu(QWidget *parent);
-    void setState(int current, bool hasModel, bool hasClip);
+    void setState(int current);
     std::function<void(int)> select;
 
   protected:

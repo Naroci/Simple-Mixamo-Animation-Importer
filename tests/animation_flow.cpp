@@ -65,12 +65,14 @@ int main(int argc, char **argv) {
         for (auto *tile : popup->findChildren<QPushButton *>()) {
             verify(tile->isChecked() == (tile->text() == workspace->text()),
                    "Incorrect workspace check mark");
-            if (tile->text() == "In Place" && library->count() == 0)
-                verify(!tile->isEnabled(), "In Place needs a source clip");
+            verify(tile->isEnabled(), "All workspaces should be available before the first clip");
         }
         click(popup, label);
         verify(!app.activePopupWidget() && workspace->text() == label, "Workspace did not switch");
     };
+    switchTo("In Place");
+    auto *empty = dynamic_cast<WorkspacePage *>(activePage());
+    verify(empty && empty->waitingForInput(), "In Place should wait for the first clip");
     switchTo("Animation Editor");
     switchTo("Clips");
     switchTo("Animation Editor");

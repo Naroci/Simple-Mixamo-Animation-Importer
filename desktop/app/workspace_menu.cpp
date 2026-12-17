@@ -96,14 +96,11 @@ WorkspaceMenu::WorkspaceMenu(QWidget *parent) : QToolButton(parent), popup(new T
         });
     }
     connect(this, &QToolButton::clicked, this, &WorkspaceMenu::showTiles);
-    setState(0, false, false);
+    setState(0);
 }
-void WorkspaceMenu::setState(int current, bool hasModel, bool hasClip) {
+void WorkspaceMenu::setState(int current) {
     active = current;
     tiles[active]->setChecked(true);
-    tiles[1]->setEnabled(hasModel);
-    tiles[2]->setEnabled(hasModel);
-    tiles[3]->setEnabled(hasClip);
     setIcon(tiles[active]->icon());
     setText(tiles[active]->text());
     setAccessibleDescription(text());

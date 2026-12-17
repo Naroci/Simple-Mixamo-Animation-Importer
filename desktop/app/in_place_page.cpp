@@ -6,8 +6,7 @@
 #include <cmath>
 InPlacePage::InPlacePage(QWidget *parent, std::shared_ptr<Scene> model, QList<QPair<int, QString>> clips,
                          int current)
-    : QDialog(parent), scene(std::move(model)) {
-    setWindowFlags(Qt::Widget);
+    : WorkspacePage(parent, 3), scene(std::move(model)) {
     setObjectName("inPlacePage");
     auto *layout = new QGridLayout(this);
     grid = new ViewGrid;
@@ -131,6 +130,18 @@ InPlacePage::InPlacePage(QWidget *parent, std::shared_ptr<Scene> model, QList<QP
         }
         seek(t);
     });
+    for (auto *b : findChildren<QPushButton *>())
+        b->setAutoDefault(false);
+    if (!scene || sources->currentIndex() < 0) {
+        waitForInput(cancel);
+        timeline->setEnabled(false);
+        clock->setText("0.00 s / 0.00 s");
+        hint->setText(scene ? "Use Add Animations to import a source clip."
+                            : "Open a model with an animation or add a clip.");
+        if (scene)
+            grid->main->setScene(scene, true);
+        return;
+    }
     connect(sources, &QComboBox::currentIndexChanged, this, [this] { resetSource(); });
     for (auto *box : {anchors, mode})
         connect(box, &QComboBox::currentIndexChanged, this, [this] { calculate(); });
@@ -149,8 +160,6 @@ InPlacePage::InPlacePage(QWidget *parent, std::shared_ptr<Scene> model, QList<QP
             QMessageBox::warning(this, "In Place", e.what());
         }
     });
-    for (auto *b : findChildren<QPushButton *>())
-        b->setAutoDefault(false);
     hips = scene->hips;
     // Keep the camera fixed so the comparison shows actual world travel.
     scene->hips = -1;

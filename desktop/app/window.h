@@ -15,7 +15,7 @@ class QCheckBox;
 class QLabel;
 class View;
 class Timeline;
-class QDialog;
+class WorkspacePage;
 class ViewGrid;
 class WorkspaceMenu;
 class CombinePanel;
@@ -38,12 +38,12 @@ class Window : public QMainWindow {
 
   private:
     void beginCombination();
-    void enterPage(QDialog *widget, int mode, ViewGrid *views, bool resume);
+    void enterPage(WorkspacePage *widget, ViewGrid *views, bool resume);
     bool leavePage();
     void switchPage(int mode);
     void fixMotion();
     QStackedWidget *workspaces;
-    QDialog *page = nullptr;
+    WorkspacePage *page = nullptr;
     WorkspaceMenu *workspaceMenu;
     ViewGrid *viewerGrid, *activeGrid = nullptr;
     void editAnimation(bool copy);
@@ -56,6 +56,9 @@ class Window : public QMainWindow {
     void updateCombination();
     void updateMask();
     void createCombination();
+    bool acceptsFiles() const;
+    void loadFiles(QString model, QStringList animations);
+    bool loadModel(QString path);
     void add(QStringList paths);
     void chooseAdd();
     bool save(bool exporting);

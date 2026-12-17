@@ -1,8 +1,9 @@
 #pragma once
+#include "workspace_page.h"
 #include "view_grid.h"
 #include <QtWidgets>
 class Timeline;
-class InPlacePage : public QDialog {
+class InPlacePage : public WorkspacePage {
   public:
     InPlacePage(QWidget *parent, std::shared_ptr<Scene> model, QList<QPair<int, QString>> clips, int current);
     ViewGrid *grid;

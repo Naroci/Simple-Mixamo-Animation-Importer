@@ -7,7 +7,7 @@ add_library(anim_desktop STATIC
     desktop/app/combine_panel.cpp desktop/app/in_place_page.cpp desktop/app/editor.cpp desktop/app/files.cpp
     desktop/app/icons.cpp desktop/app/timeline.cpp desktop/app/tracks.cpp
     desktop/app/transfer_dialog.cpp desktop/app/view_grid.cpp desktop/app/window.cpp desktop/app/workspace_menu.cpp
-    desktop/app/window_combine.cpp desktop/viewport/composition.cpp desktop/viewport/move_gizmo.cpp
+    desktop/app/workspace_page.cpp desktop/app/window_combine.cpp desktop/viewport/composition.cpp desktop/viewport/move_gizmo.cpp
     desktop/viewport/in_place.cpp desktop/viewport/pose.cpp desktop/viewport/scene.cpp desktop/viewport/selection.cpp
     desktop/viewport/transfer.cpp desktop/viewport/view.cpp)
 target_include_directories(anim_desktop PUBLIC desktop/viewport desktop/app)
@@ -34,6 +34,9 @@ if(BUILD_TESTING)
     set(SIMPLEANIM_TEST_CLIP "" CACHE FILEPATH "Compatible Mixamo animation for the viewer test")
     if(SIMPLEANIM_TEST_MODEL AND SIMPLEANIM_TEST_CLIP)
         add_test(NAME viewer_flow COMMAND viewer_flow "${SIMPLEANIM_TEST_MODEL}" "${SIMPLEANIM_TEST_CLIP}")
+        qt_add_executable(workspace_flow tests/workspace_flow.cpp)
+        target_link_libraries(workspace_flow PRIVATE anim_desktop Qt6::Test)
+        add_test(NAME workspace_flow COMMAND workspace_flow "${SIMPLEANIM_TEST_MODEL}" "${SIMPLEANIM_TEST_CLIP}")
     endif()
 endif()
 file(GLOB worker_files CONFIGURE_DEPENDS desktop/io/*.py)

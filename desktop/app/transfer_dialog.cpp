@@ -42,10 +42,9 @@ void caption(View &view, QPainter &p) {
 } // namespace
 TransferDialog::TransferDialog(QWidget *parent, QString model, std::shared_ptr<Scene> dst, QStringList names,
                                Loader loader)
-    : QDialog(parent), load(std::move(loader)), path(model), folder(QFileInfo(model).absolutePath()),
+    : WorkspacePage(parent, 2), load(std::move(loader)), path(model), folder(QFileInfo(model).absolutePath()),
       used(names), target(std::move(dst)) {
     setWindowTitle("Transfer Motion");
-    setWindowFlags(Qt::Widget);
     setAcceptDrops(true);
 
     auto *layout = new QVBoxLayout(this);
@@ -86,7 +85,7 @@ TransferDialog::TransferDialog(QWidget *parent, QString model, std::shared_ptr<S
         if (!file.isEmpty())
             openSource(file);
     });
-    sourceTitle = new QLabel("Drop a file with clips here");
+    sourceTitle = new QLabel(target ? "Drop a file with clips here" : "Source");
     heads->addWidget(sourceTitle, 1);
     targetTitle = new QLabel("Target   " + fileName(path));
     heads->addWidget(targetTitle, 1);
@@ -110,7 +109,7 @@ TransferDialog::TransferDialog(QWidget *parent, QString model, std::shared_ptr<S
         v->setMinimumSize(310, 190);
         views->addWidget(v);
         v->poseBones = true;
-        v->editingMask = true;
+        v->editingMask = bool(target);
         v->meshMask = false;
         v->overlayDraw = caption;
         v->setToolTip("Click a bone or mesh · Alt-drag to orbit · F to focus");
@@ -132,8 +131,10 @@ TransferDialog::TransferDialog(QWidget *parent, QString model, std::shared_ptr<S
         if (map && !hits.empty() && map->destinations.contains(*hits.begin()))
             assign(table->currentRow(), *hits.begin());
     };
-    target->evaluate(-1, 0);
-    right->setScene(target, true);
+    if (target) {
+        target->evaluate(-1, 0);
+        right->setScene(target, true);
+    }
     auto *transport = line(layout);
     play = command(
         transport, Icon::Clip, "Play",
@@ -226,6 +227,8 @@ TransferDialog::TransferDialog(QWidget *parent, QString model, std::shared_ptr<S
     proceed = command(end, Icon::Transfer, "Review Clips…", [this] { review(); });
     proceed->setStyleSheet("background:#236ac4");
     proceed->setEnabled(false);
+    if (!target)
+        waitForInput(cancel);
 }
 void TransferDialog::attempt(std::function<void()> fn) {
     try {
@@ -246,6 +249,8 @@ void TransferDialog::dropEvent(QDropEvent *e) {
     }
 }
 void TransferDialog::openSource(QString file) {
+    if (!target)
+        return;
     attempt([&] {
         auto next = load(file, false);
         if (next->clips.empty())
