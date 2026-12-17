@@ -9,6 +9,7 @@ class ViewGrid : public QWidget {
     View *main;
     void addControls(QHBoxLayout *bar);
     void setQuad(bool enabled);
+    std::function<void(bool)> layoutChanged;
     void sync();
     void frameAll(int joint = -1);
     QList<View *> panes() const;

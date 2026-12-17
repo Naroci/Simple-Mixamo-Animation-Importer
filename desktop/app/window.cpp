@@ -330,6 +330,16 @@ Window::Window() {
     lasso->setChecked(true);
     maskTools->adjustSize();
     maskTools->move(10, 10);
+    viewer->layoutChanged = [this, mesh, bones, box, lasso](bool quad) {
+        navigationTools->move(10, quad ? 31 : 10);
+        maskTools->move(10, quad ? 31 : 10);
+        for (auto *b : {mesh, bones, box, lasso}) {
+            if (quad)
+                b->setProperty("fullLabel", b->text());
+            b->setText(quad ? QString() : b->property("fullLabel").toString());
+        }
+        maskTools->adjustSize();
+    };
     maskTools->hide();
     auto *panel = new QFrame;
     panel->setObjectName("panel");

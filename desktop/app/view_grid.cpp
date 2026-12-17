@@ -37,11 +37,15 @@ void ViewGrid::setQuad(bool enabled) {
     grid->removeWidget(main);
     grid->addWidget(main, 0, quad ? 1 : 0);
     main->paneName = quad ? "Perspective" : "";
+    main->setMinimumSize(quad ? QSize(190, 145) : QSize(360, 270));
+    if (layoutChanged)
+        layoutChanged(quad);
     for (int i : {0, 2, 3}) {
         if (!sides[i]) {
             auto *v = sides[i] = new View;
             v->paneName = i == 0 ? "Top" : i == 2 ? "Front" : "Right";
             v->orthographic = true;
+            v->setMinimumSize(190, 145);
             v->yaw = i == 3 ? 90 : 0;
             v->pitch = i == 0 ? 89.999f : 0;
             v->sideNavigation = [this, v] {
@@ -58,6 +62,7 @@ void ViewGrid::setQuad(bool enabled) {
         v->setVisible(quad);
         if (quad) {
             v->target = main->target;
+            v->cameraAnchor = main->cameraAnchor;
             v->distance = main->distance;
         }
     }
@@ -72,6 +77,7 @@ void ViewGrid::frameAll(int joint) {
     for (auto *v : sides)
         if (v && quad) {
             v->target = main->target;
+            v->cameraAnchor = main->cameraAnchor;
             v->distance = main->distance;
             v->refreshMask();
         }
@@ -81,8 +87,13 @@ void ViewGrid::sync() {
         return;
     for (auto *v : sides)
         if (v) {
-            if (v->scene != main->scene)
-                v->setScene(main->scene, true);
+            // Keep the three world axes fixed even when the model supplies a facing direction.
+            if (v->scene != main->scene) {
+                v->setScene(main->scene, false);
+                v->target = main->target;
+                v->distance = main->distance;
+            } else
+                v->target += main->cameraAnchor - v->cameraAnchor;
             v->extent = main->extent;
             v->cameraAnchor = main->cameraAnchor;
             v->clipOrigin = main->clipOrigin;

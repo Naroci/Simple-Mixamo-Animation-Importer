@@ -126,6 +126,14 @@ int main(int argc, char **argv) {
         QTest::qWait(140);
         if (argc > 3)
             w.grab().save(QString(argv[3]) + "-quad.png");
+        QMap<QString, QMatrix4x4> cameras;
+        for (auto *gl : w.findChildren<QOpenGLWidget *>()) {
+            auto *pane = static_cast<View *>(gl);
+            cameras[pane->paneName] = pane->cameraMatrix();
+        }
+        check(cameras.size() == 4 && cameras["Front"] != cameras["Right"] &&
+                  cameras["Top"] != cameras["Front"],
+              "World axis cameras followed the model facing");
         click("Single");
         click("Export character");
         check(unexpected.isEmpty(), qPrintable(unexpected));

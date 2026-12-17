@@ -525,8 +525,8 @@ void View::mousePressEvent(QMouseEvent *e) {
         !(e->modifiers() & Qt::AltModifier)) {
         draggingMask = true;
         stroke = {previous};
-        if (drawing)
-            drawing(true);
+        if (auto notify = drawing)
+            notify(true);
         overlay->update();
     }
 }

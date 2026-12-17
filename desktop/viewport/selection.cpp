@@ -212,8 +212,8 @@ void View::cancelGesture() {
     draggingMask = false;
     stroke.clear();
     refreshMask();
-    if (drawing)
-        drawing(false);
+    if (auto notify = drawing)
+        notify(false);
 }
 void View::mouseReleaseEvent(QMouseEvent *e) {
     if (!draggingMask || e->button() != Qt::LeftButton)
@@ -231,16 +231,18 @@ void View::mouseReleaseEvent(QMouseEvent *e) {
         auto hits = meshMask ? meshHits(shape, point) : boneHits(shape, point);
         if (poseBones && !meshMask && hits.empty() && point)
             hits = meshHits(shape, point);
-        if (picked)
-            picked(hits, e->modifiers(), point);
+        if (auto deliver = picked)
+            deliver(hits, e->modifiers(), point);
     }
     cancelGesture();
 }
 bool View::event(QEvent *e) {
-    if (toolEvent &&
+    // A redraw can synchronize the side panes and replace their callbacks.
+    if (auto handle = toolEvent;
+        handle &&
         (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonRelease ||
          e->type() == QEvent::MouseMove || e->type() == QEvent::KeyPress) &&
-        toolEvent(*this, e))
+        handle(*this, e))
         return true;
     if (e->type() == QEvent::ToolTip && editingMask && !meshMask && scene && !draggingMask) {
         auto *help = static_cast<QHelpEvent *>(e);
